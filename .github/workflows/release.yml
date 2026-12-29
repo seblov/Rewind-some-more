@@ -29,6 +29,10 @@ jobs:
       - name: Verify IPC channels
         run: npm run verify:channels
 
+      - name: Build native Rust overlay helper
+        working-directory: native/overlay
+        run: cargo build --release --offline
+
       - name: Package Windows installer (stamped)
         run: npm run package
 

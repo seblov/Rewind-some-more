@@ -4,7 +4,9 @@
 
 > **This is a fork of [bulhaa1/Rewind](https://github.com/bulhaa1/Rewind), whose development ended at 1.5.0.** Development continues here, and the app's update button reads this repository's releases.
 
-<img width="990" alt="Promo: the buffer dial fills under a spotlight, a keypress saves a clip into the rail, the editor trims and mixes, and the Rewind lockup closes the film" src="assets/preview/promo-teaser.gif" />
+<img width="990" alt="Rewind 2.0.0 demo: Capture Deck, Full Library with search and date scrubber, Searchable Settings with Storage Estimator and Riot Auto-Clip, and the Video Editor with Text, Subtitles, Color Grading, and VFX Inspector" src="assets/preview/promo-teaser.gif" />
+
+> Full HD demo video: [`assets/preview/promo.mp4`](assets/preview/promo.mp4)
 
 
 Have you ever wanted a simple, lightweight way to clip your gameplay or take screenshots without a bulky overlay, unnecessary background processes, or an app that gets in the way?
@@ -21,21 +23,32 @@ Rewind takes a different approach: keep it lightweight, stay out of the way, and
 
 📸 Quick Screenshots — Capture important moments with minimal interruption.
 
-✂️ Local Clip Management — Browse, organize, and edit your clips without relying on a cloud service.
+✂️ Full Local Library & Theater Player — Browse by timeline date scrubber, search titles and `#tags`, filter by game/type, star favorites, hover-to-play preview, watch in the In-App Theater Player (`0.25×–2×`, hold-click `2×` fast-forward, bookmark jumps), and drag clip files straight into Discord or Explorer.
 
-🗜️ Compress and Share — Trim a clip, mix its audio tracks, and write a smaller copy next to it — at the source's own resolution, encoded on your GPU.
+🎬 Video Editor with Effects & Local Auto-Subtitles — Zoomable timeline, multi-track audio waveforms with up to 400% boost, text overlays, manual & local offline STT auto-subtitles (`.SRT` + Pop/Rotate/Wiggle animations), Color Grading, LUT filters, 10 built-in VFX, Chroma Key, and Pan & Zoom — plus GPU compression (including Discord 50 MB target).
 
-🎛️ Capture Profiles — Four presets you define yourself: how much footage is kept, how smooth it is, how good it looks.
+⚡ Native Rust In-Game Overlay & Smart Triggers — Lightweight `167 KB` Win32 layered overlay for borderless-game status & toasts, in-recording bookmarks, disk-spilled replay buffers, mouse/gamepad hotkeys (Tap / Long-Press / Hold), zero-injection League of Legends & Valorant auto-clipping, offline voice triggers, and optional Discord RPC & Webhook sharing.
 
-🔒 Privacy First — Your recordings stay on your drive. No account required, no cloud uploads, and no telemetry. Your gameplay is yours.
+🎛️ Capture Profiles & Searchable Settings — Four presets you define yourself, live storage size estimator, SQLite WAL metadata store, and instant Settings search.
 
-⚡ Designed to Stay Out of the Way — A compact, unobtrusive experience focused on doing the job without unnecessary overlays or background clutter.
+🔒 Privacy First — Your recordings stay on your drive. No account required, no forced cloud uploads, and no telemetry. Your gameplay is yours.
 
 Rewind is built around a simple idea: your capture software should work for you, not get in your way.
 
 No unnecessary distractions. No cloud dependency. Just your gameplay, captured locally.
 
 Rewind — Play. Capture. Keep.
+
+## What's new in 2.0.0
+
+A major local-first expansion across the Library, Video Editor, Capture pipeline, and integrations — while keeping Rewind fast, ad-free, and zero-telemetry. Full note: [`docs/release-notes-2.0.0.md`](docs/release-notes-2.0.0.md).
+
+- **Full Library & In-App Theater Player** — Collapsible sidebar (All, Recordings, Screenshots, Favorites, Games, Trash), timeline date grouping + right-edge scrubber, instant search, multi-filters & sort, hover-to-play preview, inline `#tags`, star favorites, drag-out clip files, visual Storage Breakdown & Free Up Space modal, and Theater Player (`0.25×–2×`, hold-click `2×`, bookmark jumps, fullscreen).
+- **Video Editor Effects & Local Auto-Subtitles** — Timeline zoom (`1×–16×`, `Ctrl+Wheel`), one-click Remove Gaps, Copy/Paste/Duplicate, Keyboard Shortcuts (`?`), Text overlays with 8 presets & rich typography, Local Auto-Subtitles (whisper.cpp / offline Windows Speech), `.SRT` import/export & animated subtitles (Pop / Rotate / Wiggle), detached multi-track audio clips (up to 400% boost), Color Grading, 7 LUT presets, 10 VFX layers, Chroma Key with playhead eyedropper, and Pan & Zoom.
+- **Disk-Spilled Replay Buffer, Bookmarks & Storage Estimator** — Cap OBS RAM at 20s by spilling longer buffers to disk, drop timestamped bookmarks (`F8`), and see live MB/clip & GB/hour estimates in Settings → Encoder.
+- **Multi-Device Hotkeys & Press Modes** — Bind mouse side buttons/wheel and Xbox/XInput gamepads with per-action **Tap**, **Long Press**, or **Hold** (Push-to-Talk).
+- **Native Rust In-Game Overlay (Windows)** — Zero-dependency `167 KB` Win32 layered overlay (`rewind-overlay.exe`) for crisp corner status indicators and save alerts over borderless games.
+- **Riot Auto-Clip, Offline Voice Clipping, SQLite WAL & Discord** — Zero-injection League of Legends & Valorant highlight detection, offline voice-triggered clipping with 10s tester (`0 MB` RAM when off), WAL-mode SQLite metadata store, searchable Settings, Discord Rich Presence, and one-click Discord Webhook sharing.
 
 ## What's new in 1.5.0
 
@@ -106,11 +119,13 @@ The clip editor grew up, and compression moved to your GPU. The full list is in
 
 ## Preview
 
-<img width="990" alt="The Rewind panel: the rolling buffer on the left, the clip rail on the right" src="assets/preview/panel.png" />
+<img width="990" alt="The Rewind 2.0.0 capture panel: rolling buffer dial, profiles, and clip rail" src="assets/preview/panel.png" />
 
-<img width="990" alt="The clip editor: trim range, per-track volume and a waveform per audio track" src="assets/preview/editor.png" />
+<img width="990" alt="Full Library view: collapsible sidebar, instant search, multi-filters, timeline date scrubber, and hover previews" src="assets/preview/library.png" />
 
-<img width="990" alt="Settings are a signal path — here, the encoder section" src="assets/preview/settings.png" />
+<img width="990" alt="Video Editor: zoomable timeline, waveforms, and Text / Subtitles / Color / VFX / Audio+ Inspector" src="assets/preview/editor.png" />
+
+<img width="990" alt="Searchable Settings with Encoder quality, Disk-Spilled Buffer, and live Storage Size Estimator" src="assets/preview/settings.png" />
 
 ## Install
 
@@ -200,10 +215,10 @@ work whether the panel is open or closed:
 | `Ctrl+Alt+1` | Save only the last N seconds, at a length you pick on the panel |
 | `Alt+2` | Take a screenshot of the captured display |
 | `Alt+3` | Start / stop a continuous recording |
+| `F8` | Drop a timestamped bookmark in the current buffer or recording |
+| *(Unbound)* | Push-to-Talk (Hold) for microphone |
 
-All four are rebindable in Settings. The buffer keeps rolling while the panel is
-closed, so closing the window never costs you a clip. The strip along the bottom of
-the panel shows how much is buffered at that moment.
+All hotkeys are rebindable in Settings — supporting keyboard combos, mouse side buttons / wheel, and Xbox/XInput gamepads with per-action **Tap**, **Long Press**, or **Hold** modes. The buffer keeps rolling while the panel is closed, so closing the window never costs you a clip. The strip along the bottom of the panel shows how much is buffered at that moment.
 
 A profile is a preset for how much footage is kept, how smooth it is and how good it
 looks — a long low-impact buffer for background use, a short high-quality one for a
@@ -226,6 +241,14 @@ click a clip to open the editor in its own window:
 - **Mix the audio** — every track in the clip gets its own lane, its own waveform and
   its own volume. Dragging a fader is heard live, and a fader at zero is the mute. The
   waveforms follow the cuts, so a lane ends where the picture does.
+- **Zoom, duplicate & remove gaps.** Use `Ctrl+Wheel`, `+`/`-`, or `0` (Fit) to zoom
+  the timeline (`1×–16×`), `Ctrl+C`/`Ctrl+V` to duplicate a piece, one-click **Remove Gaps**
+  to snap pieces left, and `?` to open the Keyboard Shortcuts cheatsheet.
+- **Effects Inspector (Text, Subtitles, Color, VFX, Audio+).** Toggle the right-side
+  **Effects** panel to add stylized Text overlays, generate local offline Auto-Subtitles
+  or import/export `.SRT` with Pop/Rotate/Wiggle word animations, apply Color Grading,
+  LUT presets, 10 built-in VFX layers, Chroma Key with playhead eyedropper, Pan & Zoom,
+  or detach multi-track audio clips with up to 400% volume boost.
 - **Replace original** writes the sequence over the clip you opened;
   **Save a copy** writes it beside the clip as `name-edit.mp4`. The editor header
   shows the file name and its size on disk.
