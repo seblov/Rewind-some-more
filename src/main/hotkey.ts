@@ -1,27 +1,35 @@
 import { scope } from './logger.js'
 import { getSetting, setSetting } from './store.js'
 import { titleWithHotkey } from '@shared/constants.js'
-import type { HotkeyAction } from '@shared/types.js'
+import type { HotkeyAction, HotkeyPressMode } from '@shared/types.js'
 
 const log = scope('Hotkey')
 
-export type { HotkeyAction }
+export type { HotkeyAction, HotkeyPressMode }
 
 interface HotkeySpec {
-  setting: 'saveReplayHotkey' | 'quickClipHotkey' | 'screenshotHotkey' | 'toggleRecordHotkey'
+  setting:
+    | 'saveReplayHotkey'
+    | 'quickClipHotkey'
+    | 'screenshotHotkey'
+    | 'toggleRecordHotkey'
+    | 'bookmarkHotkey'
+    | 'pttHotkey'
   label: string
+  defaultMode: HotkeyPressMode
 }
 
 export const HOTKEYS: Record<HotkeyAction, HotkeySpec> = {
-  'save-replay': { setting: 'saveReplayHotkey', label: 'Save Replay' },
-  'save-quick-clip': { setting: 'quickClipHotkey', label: 'Save Quick Clip' },
-  screenshot: { setting: 'screenshotHotkey', label: 'Screenshot' },
-  'toggle-record': { setting: 'toggleRecordHotkey', label: 'Start / Stop Recording' },
+  'save-replay': { setting: 'saveReplayHotkey', label: 'Save Replay', defaultMode: 'tap' },
+  'save-quick-clip': { setting: 'quickClipHotkey', label: 'Save Quick Clip', defaultMode: 'tap' },
+  screenshot: { setting: 'screenshotHotkey', label: 'Screenshot', defaultMode: 'tap' },
+  'toggle-record': { setting: 'toggleRecordHotkey', label: 'Start / Stop Recording', defaultMode: 'tap' },
+  bookmark: { setting: 'bookmarkHotkey', label: 'Add Bookmark', defaultMode: 'tap' },
+  ptt: { setting: 'pttHotkey', label: 'Push-to-Talk (Mic)', defaultMode: 'hold' },
 }
 
 export const ACTIONS: HotkeyAction[] = Object.keys(HOTKEYS) as HotkeyAction[]
 
-/** Normalized modifiers, most-canonical-name-first for matching a pressed combo. */
 const MODIFIERS: Record<string, string[]> = {
   ctrl: ['CommandOrControl', 'Control', 'Ctrl'],
   alt: ['Alt', 'Option', 'AltGr'],
@@ -29,14 +37,39 @@ const MODIFIERS: Record<string, string[]> = {
   meta: ['Command', 'Cmd', 'Super', 'Meta'],
 }
 
-type UiohookKeyName = keyof typeof import('uiohook-napi').UiohookKey
+/** Mouse tokens supported by uiohook-napi mousedown/wheel events. */
+const MOUSE_BUTTON_NAMES: Record<number, string> = {
+  3: 'MouseMiddle',
+  4: 'Mouse4',
+  5: 'Mouse5',
+}
 
-/**
- * Character -> keycode map.
- *
- * US-layout character keys produce a keycode that doesn't match the plain character
- * on some layouts, so each is pinned explicitly rather than derived from charCodeAt.
- */
+const MOUSE_NAME_TO_CODE: Record<string, { kind: 'mouse'; button: number } | { kind: 'wheel'; dir: 'up' | 'down' }> = {
+  MouseMiddle: { kind: 'mouse', button: 3 },
+  Mouse4: { kind: 'mouse', button: 4 },
+  Mouse5: { kind: 'mouse', button: 5 },
+  WheelUp: { kind: 'wheel', dir: 'up' },
+  WheelDown: { kind: 'wheel', dir: 'down' },
+}
+
+/** Win32 XInput button bitmasks (XINPUT_GAMEPAD_*). */
+const GAMEPAD_MASK: Record<string, number> = {
+  GamepadDPadUp: 0x0001,
+  GamepadDPadDown: 0x0002,
+  GamepadDPadLeft: 0x0004,
+  GamepadDPadRight: 0x0008,
+  GamepadStart: 0x0010,
+  GamepadBack: 0x0020,
+  GamepadLS: 0x0040,
+  GamepadRS: 0x0080,
+  GamepadLB: 0x0100,
+  GamepadRB: 0x0200,
+  GamepadA: 0x1000,
+  GamepadB: 0x2000,
+  GamepadX: 0x4000,
+  GamepadY: 0x8000,
+}
+
 const CHAR_TO_KEY: Record<string, number> = (() => {
   const K = require('uiohook-napi').UiohookKey as Record<string, number>
   return {
@@ -57,17 +90,21 @@ const CHAR_TO_KEY: Record<string, number> = (() => {
   }
 })()
 
-interface ParsedHotkey {
+export interface ParsedHotkey {
+  device: 'keyboard' | 'mouse' | 'wheel' | 'gamepad'
   ctrl: boolean
   alt: boolean
   shift: boolean
   meta: boolean
   keycode: number
+  mouseButton?: number
+  wheelDir?: 'up' | 'down'
+  gamepadMask?: number
 }
 
-/** Parses `Alt+1` into modifier flags plus a keycode. Returns null if unsupported. */
+/** Parses `Alt+1`, `Mouse4`, `Ctrl+WheelUp`, `GamepadLB`, etc. Returns null if unsupported. */
 export function parseHotkey(spec: string): ParsedHotkey | null {
-  const parsed: ParsedHotkey = { ctrl: false, alt: false, shift: false, meta: false, keycode: -1 }
+  const parsed: ParsedHotkey = { device: 'keyboard', ctrl: false, alt: false, shift: false, meta: false, keycode: -1 }
   let keyPart: string | null = null
 
   for (const raw of spec.split('+').map((s) => s.trim()).filter(Boolean)) {
@@ -81,11 +118,28 @@ export function parseHotkey(spec: string): ParsedHotkey | null {
 
   if (keyPart === null) return null
 
+  if (keyPart in MOUSE_NAME_TO_CODE) {
+    const m = MOUSE_NAME_TO_CODE[keyPart]
+    if (m.kind === 'mouse') {
+      parsed.device = 'mouse'
+      parsed.mouseButton = m.button
+      return parsed
+    }
+    parsed.device = 'wheel'
+    parsed.wheelDir = m.dir
+    return parsed
+  }
+
+  if (keyPart in GAMEPAD_MASK) {
+    parsed.device = 'gamepad'
+    parsed.gamepadMask = GAMEPAD_MASK[keyPart]
+    return parsed
+  }
+
   const uio = require('uiohook-napi').UiohookKey as Record<string, number>
   let keycode: number | undefined = typeof uio[keyPart] === 'number' ? uio[keyPart] : undefined
 
   if (keycode === undefined) {
-    // Electron-style `Key1` names for the number row.
     const digit = /^Key(\d+)$/.exec(keyPart)
     if (digit) keycode = Number(digit[1])
   }
@@ -96,13 +150,11 @@ export function parseHotkey(spec: string): ParsedHotkey | null {
   return parsed
 }
 
-/** Modifier keys are held, not pressed; exclude them from capture. */
 const MODIFIER_KEYS = (() => {
   const K = require('uiohook-napi').UiohookKey as Record<string, number>
   return new Set([K.Ctrl, K.CtrlRight, K.Alt, K.AltRight, K.Shift, K.ShiftRight, K.Meta, K.MetaRight])
 })()
 
-/** Reverse map for rendering a captured key back into a display string. */
 const KEY_NAME = (() => {
   const K = require('uiohook-napi').UiohookKey as Record<string, number>
   const map = new Map<number, string>()
@@ -113,7 +165,15 @@ const KEY_NAME = (() => {
   return map
 })()
 
-/** Renders a raw uiohook event as an Electron-style accelerator. */
+function formatMods(e: { ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; metaKey?: boolean }): string[] {
+  const parts: string[] = []
+  if (e.ctrlKey) parts.push('CommandOrControl')
+  if (e.altKey) parts.push('Alt')
+  if (e.shiftKey) parts.push('Shift')
+  if (e.metaKey) parts.push('Super')
+  return parts
+}
+
 export function formatHotkeyEvent(e: {
   keycode: number
   ctrlKey: boolean
@@ -122,21 +182,21 @@ export function formatHotkeyEvent(e: {
   metaKey: boolean
 }): string | null {
   if (MODIFIER_KEYS.has(e.keycode) || e.keycode === require('uiohook-napi').UiohookKey.Escape) return null
-
-  const parts: string[] = []
-  if (e.ctrlKey) parts.push('CommandOrControl')
-  if (e.altKey) parts.push('Alt')
-  if (e.shiftKey) parts.push('Shift')
-  if (e.metaKey) parts.push('Super')
+  const parts = formatMods(e)
   parts.push(KEY_NAME.get(e.keycode) ?? `Key${e.keycode}`)
   return parts.join('+')
 }
 
 interface Registration {
+  action: HotkeyAction
   accelerator: string
   target: ParsedHotkey
+  mode: HotkeyPressMode
   callback: () => void
+  onRelease?: () => void
   held: boolean
+  longPressTimer: ReturnType<typeof setTimeout> | null
+  longPressFired: boolean
 }
 
 const registrations = new Map<HotkeyAction, Registration>()
@@ -144,27 +204,86 @@ let started = false
 let startedOnce = false
 let captureHandler: ((hotkey: string) => void) | null = null
 
-function matches(pressed: ParsedHotkey, target: ParsedHotkey): boolean {
-  return (
-    pressed.keycode === target.keycode &&
-    pressed.ctrl === target.ctrl &&
-    pressed.alt === target.alt &&
-    pressed.shift === target.shift &&
-    pressed.meta === target.meta
-  )
+// Live modifier tracking so mouse/wheel events can pair with modifiers.
+const modState = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }
+
+function getEffectivePressMode(action: HotkeyAction): HotkeyPressMode {
+  const stored = getSetting('hotkeyPressModes') ?? {}
+  return stored[action] ?? HOTKEYS[action].defaultMode
 }
 
-/** Finds another action already bound to this combination. */
+export function getHotkeyPressModes(): Record<HotkeyAction, HotkeyPressMode> {
+  return Object.fromEntries(ACTIONS.map((a) => [a, getEffectivePressMode(a)])) as Record<HotkeyAction, HotkeyPressMode>
+}
+
+export function setHotkeyPressMode(action: HotkeyAction, mode: HotkeyPressMode): void {
+  const current = { ...(getSetting('hotkeyPressModes') ?? {}) }
+  current[action] = mode
+  setSetting('hotkeyPressModes', current)
+  const reg = registrations.get(action)
+  if (reg) reg.mode = mode
+}
+
+function sameBinding(a: ParsedHotkey, b: ParsedHotkey): boolean {
+  if (a.device !== b.device) return false
+  if (a.device === 'gamepad') return a.gamepadMask === b.gamepadMask
+  if (a.ctrl !== b.ctrl || a.alt !== b.alt || a.shift !== b.shift || a.meta !== b.meta) return false
+  if (a.device === 'mouse') return a.mouseButton === b.mouseButton
+  if (a.device === 'wheel') return a.wheelDir === b.wheelDir
+  return a.keycode === b.keycode
+}
+
+/** Finds another action already bound to this combination (with same press mode). */
 export function conflictingAction(action: HotkeyAction, accelerator: string): HotkeyAction | null {
   const target = parseHotkey(accelerator)
   if (!target) return null
+  const mode = getEffectivePressMode(action)
   for (const [other, reg] of registrations) {
-    if (other !== action && matches(target, reg.target)) return other
+    if (other === action) continue
+    // Allow tap + long-press on the same key (like Medal's tap-to-clip / long-press-to-bookmark)!
+    if (sameBinding(target, reg.target) && reg.mode === mode) return other
   }
   return null
 }
 
+function triggerPressDown(reg: Registration): void {
+  if (reg.held) return
+  reg.held = true
+  reg.longPressFired = false
+
+  if (reg.mode === 'tap' || reg.mode === 'hold') {
+    reg.callback()
+    return
+  }
+
+  // Long-press mode: fire after `longPressMs` if still held.
+  const delay = Math.max(200, Math.min(2000, getSetting('longPressMs') || 450))
+  reg.longPressTimer = setTimeout(() => {
+    reg.longPressTimer = null
+    if (!reg.held) return
+    reg.longPressFired = true
+    reg.callback()
+  }, delay)
+}
+
+function triggerPressUp(reg: Registration): void {
+  if (!reg.held) return
+  reg.held = false
+  if (reg.longPressTimer) {
+    clearTimeout(reg.longPressTimer)
+    reg.longPressTimer = null
+  }
+  if (reg.mode === 'hold' && reg.onRelease) {
+    reg.onRelease()
+  }
+}
+
 function onKeyDown(e: any): void {
+  modState.ctrlKey = !!e.ctrlKey
+  modState.altKey = !!e.altKey
+  modState.shiftKey = !!e.shiftKey
+  modState.metaKey = !!e.metaKey
+
   if (captureHandler) {
     const formatted = formatHotkeyEvent(e)
     if (formatted) captureHandler(formatted)
@@ -172,6 +291,7 @@ function onKeyDown(e: any): void {
   }
 
   const pressed: ParsedHotkey = {
+    device: 'keyboard',
     keycode: e.keycode,
     ctrl: !!e.ctrlKey,
     alt: !!e.altKey,
@@ -180,17 +300,155 @@ function onKeyDown(e: any): void {
   }
 
   for (const reg of registrations.values()) {
-    // `held` makes the action fire on the initial press, not on auto-repeat.
-    if (!matches(pressed, reg.target) || reg.held) continue
-    reg.held = true
-    reg.callback()
+    if (sameBinding(pressed, reg.target)) triggerPressDown(reg)
   }
 }
 
 function onKeyUp(e: any): void {
+  modState.ctrlKey = !!e.ctrlKey
+  modState.altKey = !!e.altKey
+  modState.shiftKey = !!e.shiftKey
+  modState.metaKey = !!e.metaKey
+
   for (const reg of registrations.values()) {
-    if (e.keycode === reg.target.keycode) reg.held = false
+    if (reg.target.device === 'keyboard' && e.keycode === reg.target.keycode) {
+      triggerPressUp(reg)
+    }
   }
+}
+
+function onMouseDown(e: any): void {
+  const name = MOUSE_BUTTON_NAMES[Number(e.button)]
+  if (!name) return
+  if (captureHandler) {
+    const parts = formatMods(modState)
+    parts.push(name)
+    captureHandler(parts.join('+'))
+    return
+  }
+  const pressed: ParsedHotkey = {
+    device: 'mouse',
+    keycode: -1,
+    mouseButton: Number(e.button),
+    ctrl: modState.ctrlKey,
+    alt: modState.altKey,
+    shift: modState.shiftKey,
+    meta: modState.metaKey,
+  }
+  for (const reg of registrations.values()) {
+    if (sameBinding(pressed, reg.target)) triggerPressDown(reg)
+  }
+}
+
+function onMouseUp(e: any): void {
+  const btn = Number(e.button)
+  for (const reg of registrations.values()) {
+    if (reg.target.device === 'mouse' && reg.target.mouseButton === btn) {
+      triggerPressUp(reg)
+    }
+  }
+}
+
+function onWheel(e: any): void {
+  const dir: 'up' | 'down' = Number(e.rotation) < 0 ? 'up' : 'down'
+  // Only fire wheel if a modifier is held during capture, or if explicitly bound.
+  if (captureHandler) {
+    if (!modState.ctrlKey && !modState.altKey && !modState.shiftKey) return
+    const parts = formatMods(modState)
+    parts.push(dir === 'up' ? 'WheelUp' : 'WheelDown')
+    captureHandler(parts.join('+'))
+    return
+  }
+  const pressed: ParsedHotkey = {
+    device: 'wheel',
+    keycode: -1,
+    wheelDir: dir,
+    ctrl: modState.ctrlKey,
+    alt: modState.altKey,
+    shift: modState.shiftKey,
+    meta: modState.metaKey,
+  }
+  for (const reg of registrations.values()) {
+    if (sameBinding(pressed, reg.target)) {
+      reg.callback()
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lazy Win32 XInput gamepad polling (0% CPU when no gamepad hotkey is bound)
+// ---------------------------------------------------------------------------
+
+let xinputGetState: ((userIndex: number, outBuf: Uint8Array) => number) | null | undefined
+let gamepadTimer: ReturnType<typeof setInterval> | null = null
+let lastGamepadButtons = 0
+
+function loadXInput() {
+  if (xinputGetState !== undefined) return xinputGetState
+  if (process.platform !== 'win32') return (xinputGetState = null)
+  const koffi = require('koffi')
+  for (const dll of ['xinput1_4.dll', 'xinput9_1_0.dll', 'xinput1_3.dll']) {
+    try {
+      const lib = koffi.load(dll)
+      xinputGetState = lib.func('uint32 XInputGetState(uint32 dwUserIndex, _Out_ uint8 *pState)')
+      return xinputGetState
+    } catch {
+      // Try next XInput DLL version.
+    }
+  }
+  return (xinputGetState = null)
+}
+
+function syncGamepadPolling(): void {
+  const needed =
+    captureHandler !== null ||
+    [...registrations.values()].some((r) => r.target.device === 'gamepad')
+
+  if (!needed) {
+    if (gamepadTimer) {
+      clearInterval(gamepadTimer)
+      gamepadTimer = null
+      lastGamepadButtons = 0
+    }
+    return
+  }
+  if (gamepadTimer) return
+  const fn = loadXInput()
+  if (!fn) return
+
+  const buf = new Uint8Array(16)
+  gamepadTimer = setInterval(() => {
+    let mask = 0
+    for (let i = 0; i < 4; i++) {
+      try {
+        if (fn(i, buf) === 0) {
+          // XINPUT_STATE: DWORD dwPacketNumber (4 bytes), WORD wButtons (bytes 4..5)
+          mask |= buf[4] | (buf[5] << 8)
+        }
+      } catch {
+        // Ignore transient driver errors.
+      }
+    }
+
+    const newlyPressed = mask & ~lastGamepadButtons
+    const newlyReleased = lastGamepadButtons & ~mask
+    lastGamepadButtons = mask
+
+    if (captureHandler && newlyPressed) {
+      for (const [name, bit] of Object.entries(GAMEPAD_MASK)) {
+        if (newlyPressed & bit) {
+          captureHandler(name)
+          return
+        }
+      }
+    }
+
+    for (const reg of registrations.values()) {
+      if (reg.target.device !== 'gamepad' || !reg.target.gamepadMask) continue
+      if (newlyPressed & reg.target.gamepadMask) triggerPressDown(reg)
+      if (newlyReleased & reg.target.gamepadMask) triggerPressUp(reg)
+    }
+  }, 35)
 }
 
 function ensureHookRunning(): void {
@@ -199,44 +457,61 @@ function ensureHookRunning(): void {
   if (!startedOnce) {
     uio.uIOhook.on('keydown', onKeyDown)
     uio.uIOhook.on('keyup', onKeyUp)
+    uio.uIOhook.on('mousedown', onMouseDown)
+    uio.uIOhook.on('mouseup', onMouseUp)
+    uio.uIOhook.on('wheel', onWheel)
     startedOnce = true
   }
 
-  if (started) return
-  try {
-    uio.uIOhook.start()
-    started = true
-  } catch (e) {
-    log.error('Failed to start keyboard hook:', e)
+  if (!started) {
+    try {
+      uio.uIOhook.start()
+      started = true
+    } catch (e) {
+      log.error('Failed to start input hook:', e)
+    }
   }
+  syncGamepadPolling()
 }
 
-/**
- * Registers (or re-registers) a hotkey.
- *
- * Rebinding replaces the entry outright rather than diffing, so the uiohook listener
- * stays installed and only the in-process match table changes.
- */
-export function registerHotkey(action: HotkeyAction, accelerator: string, callback: () => void): boolean {
+export function registerHotkey(
+  action: HotkeyAction,
+  accelerator: string,
+  callback: () => void,
+  onRelease?: () => void,
+): boolean {
+  if (!accelerator) {
+    registrations.delete(action)
+    syncGamepadPolling()
+    return true
+  }
   const target = parseHotkey(accelerator)
   if (!target) {
     log.warn(`Unsupported key combination: ${accelerator}`)
     return false
   }
-  registrations.set(action, { accelerator, target, callback, held: false })
+  const prev = registrations.get(action)
+  if (prev?.longPressTimer) clearTimeout(prev.longPressTimer)
+  registrations.set(action, {
+    action,
+    accelerator,
+    target,
+    mode: getEffectivePressMode(action),
+    callback,
+    onRelease,
+    held: false,
+    longPressTimer: null,
+    longPressFired: false,
+  })
   ensureHookRunning()
-  log.info(`Registered ${action}: ${accelerator}`)
+  log.info(`Registered ${action}: ${accelerator} (${getEffectivePressMode(action)})`)
   return true
 }
 
-/**
- * Installs the default hotkeys from settings.
- *
- * If the persisted bindings collide (e.g. both actions share a combo), the second is
- * left unbound and cleared so the user sees the conflict instead of one action
- * silently shadowing the other.
- */
-export function installDefaultHotkeys(callbacks: Record<HotkeyAction, () => void>): void {
+export function installDefaultHotkeys(
+  callbacks: Record<HotkeyAction, () => void>,
+  releaseCallbacks?: Partial<Record<HotkeyAction, () => void>>,
+): void {
   for (const action of ACTIONS) {
     const accelerator = getSetting(HOTKEYS[action].setting)
     if (!accelerator) continue
@@ -251,7 +526,7 @@ export function installDefaultHotkeys(callbacks: Record<HotkeyAction, () => void
       continue
     }
 
-    registerHotkey(action, accelerator, callbacks[action])
+    registerHotkey(action, accelerator, callbacks[action], releaseCallbacks?.[action])
   }
 }
 
@@ -259,17 +534,10 @@ export function getHotkeys(): Record<HotkeyAction, string> {
   return Object.fromEntries(ACTIONS.map((a) => [a, getSetting(HOTKEYS[a].setting)])) as Record<HotkeyAction, string>
 }
 
-/**
- * A popup title for a hotkey action: `<outcome> — <bound key>`.
- *
- * The binding is read from settings at call time, so a rebind shows in the very
- * next popup. An unbound action still names the outcome.
- */
 export function hotkeyTitle(action: HotkeyAction, outcome: string): string {
   return titleWithHotkey(outcome, getSetting(HOTKEYS[action].setting))
 }
 
-/** Streams the next key press back to the renderer for the rebind dialog. */
 export function startCapture(handler: (hotkey: string) => void): void {
   captureHandler = handler
   ensureHookRunning()
@@ -277,19 +545,32 @@ export function startCapture(handler: (hotkey: string) => void): void {
 
 export function stopCapture(): void {
   captureHandler = null
-  for (const reg of registrations.values()) reg.held = false
+  for (const reg of registrations.values()) {
+    reg.held = false
+    if (reg.longPressTimer) {
+      clearTimeout(reg.longPressTimer)
+      reg.longPressTimer = null
+    }
+  }
+  syncGamepadPolling()
 }
 
-/** Tears the hook down entirely; call on app exit. */
 export function shutdown(): void {
+  for (const reg of registrations.values()) {
+    if (reg.longPressTimer) clearTimeout(reg.longPressTimer)
+  }
   registrations.clear()
   captureHandler = null
+  if (gamepadTimer) {
+    clearInterval(gamepadTimer)
+    gamepadTimer = null
+  }
   if (!started) return
   try {
     require('uiohook-napi').uIOhook.stop()
     started = false
-    log.info('Keyboard hook stopped')
+    log.info('Input hook stopped')
   } catch (e) {
-    log.warn('Failed to stop keyboard hook on shutdown:', e)
+    log.warn('Failed to stop input hook on shutdown:', e)
   }
 }

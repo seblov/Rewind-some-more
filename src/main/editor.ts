@@ -303,6 +303,7 @@ export interface SaveClipRequest {
   trackVolumes?: StreamVolume[]
   /** Base name the written file should take, without extension. Omitted keeps the source's name. */
   name?: string
+  effects?: import('@shared/editor-effects.js').EditorEffectsPayload
 }
 
 export interface SaveClipDeps {
@@ -350,6 +351,7 @@ export async function saveClip(req: SaveClipRequest, deps: SaveClipDeps): Promis
       items: req.items,
       out: temp,
       volumes: req.trackVolumes,
+      effects: req.effects,
       onProgress: deps.onProgress,
     })
   } catch (e) {
@@ -410,9 +412,9 @@ export async function saveClip(req: SaveClipRequest, deps: SaveClipDeps): Promis
 let editorWindow: BrowserWindow | null = null
 let openRequest: { clipPath: string } | null = null
 
-const EDITOR_WIDTH = 900
+const EDITOR_WIDTH = 1140
 const EDITOR_HEIGHT = 840
-const EDITOR_MIN_WIDTH = 760
+const EDITOR_MIN_WIDTH = 860
 const EDITOR_MIN_HEIGHT = 600
 
 /**

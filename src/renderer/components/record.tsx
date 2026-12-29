@@ -10,6 +10,8 @@ const LABELS: Record<HotkeyAction, string> = {
   'save-quick-clip': 'Save Quick Clip',
   screenshot: 'Screenshot',
   'toggle-record': 'Start / Stop Recording',
+  bookmark: 'Add Bookmark',
+  ptt: 'Push-to-Talk (Mic)',
 }
 
 /**
@@ -87,7 +89,8 @@ export function HotkeyDialog({
       }
     >
       <p className="mb-2 text-[0.8125rem] text-ink-muted">
-        Press a key combination to bind <span className="font-medium text-ink">{action ? LABELS[action] : ''}</span>
+        Press a keyboard combo, mouse side button / wheel, or gamepad button to bind{' '}
+        <span className="font-medium text-ink">{action ? LABELS[action] : ''}</span>
       </p>
       <div
         className={

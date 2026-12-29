@@ -43,3 +43,6 @@ vendor/linux/ffmpeg
 
 # Local reverse-engineering scratch
 medal/
+
+# Rust overlay build output (keep source, ignore target artifacts)
+native/overlay/target/

@@ -3,8 +3,10 @@ import type {
   AudioChannel,
   AudioDevice,
   AudioLevel,
+  BufferStorageMode,
   CaptureMode,
   CaptureSourceState,
+  ClipBookmark,
   ClipEditorInfo,
   ClipInfo,
   DeleteScope,
@@ -13,16 +15,21 @@ import type {
   ExportResult,
   FolderKind,
   HotkeyAction,
+  HotkeyPressMode,
   IpcResult,
   MonitorInfo,
   ObsStatus,
+  OverlayCorner,
   Profile,
+  RiotAutoClipConfig,
   SaveClipArgs,
   ScreenshotInfo,
   StorageUsage,
   ThemeName,
+  VoiceTriggerPhrase,
   WindowInfo,
 } from '@shared/types.js'
+import type { SubtitleCue } from '@shared/editor-effects.js'
 
 /** Unwraps a result envelope, throwing on failure so callers can use try/catch. */
 export async function unwrap<T>(p: Promise<IpcResult<T>>): Promise<T> {
@@ -218,11 +225,54 @@ export interface RewindApi {
   editorCancel(): Promise<IpcResult>
   editorExport(req: ExportRequest): Promise<IpcResult<ExportResult>>
   editorExportCancel(): Promise<IpcResult>
+  editorAutoSubtitles(req: { clipPath: string; trackStreams: number[]; mode: 'sentence' | 'word' }): Promise<IpcResult<{ cues: SubtitleCue[]; engine: string }>>
   /** Puts the clip file on the clipboard so it can be pasted into a chat. */
   copyClip(file: string): Promise<IpcResult<{ mode: 'file' | 'path' }>>
   /** Threads for the CPU export fallback; 0 = auto. */
   getExportThreads(): Promise<IpcResult<number>>
   setExportThreads(value: number): Promise<IpcResult<number>>
+
+  // Bookmarks
+  addBookmark(label?: string): Promise<IpcResult<ClipBookmark>>
+  getClipBookmarks(file: string): Promise<IpcResult<ClipBookmark[]>>
+  setClipBookmarks(file: string, bookmarks: ClipBookmark[]): Promise<IpcResult<ClipBookmark[]>>
+
+  // Library organization
+  setClipFavorite(file: string, favorite: boolean): Promise<IpcResult<boolean>>
+  setClipTags(file: string, tags: string[]): Promise<IpcResult<string[]>>
+  trashClip(file: string): Promise<IpcResult<void>>
+  restoreClip(file: string): Promise<IpcResult<void>>
+  emptyTrash(): Promise<IpcResult<{ deleted: number }>>
+  purgeTempFiles(): Promise<IpcResult<{ freedBytes: number }>>
+  startClipDrag(filePath: string): void
+
+  // Buffer storage mode
+  getBufferStorageMode(): Promise<IpcResult<BufferStorageMode>>
+  setBufferStorageMode(mode: BufferStorageMode): Promise<IpcResult<BufferStorageMode>>
+
+  // Hotkey press modes
+  getHotkeyPressModes(): Promise<IpcResult<Record<HotkeyAction, HotkeyPressMode>>>
+  setHotkeyPressMode(action: HotkeyAction, mode: HotkeyPressMode): Promise<IpcResult<Record<HotkeyAction, HotkeyPressMode>>>
+
+  // Riot auto-clip
+  getRiotAutoClip(): Promise<IpcResult<RiotAutoClipConfig>>
+  setRiotAutoClip(cfg: RiotAutoClipConfig): Promise<IpcResult<RiotAutoClipConfig>>
+
+  // Offline voice clipping
+  getVoiceClipping(): Promise<IpcResult<{ enabled: boolean; phrases: VoiceTriggerPhrase[]; running: boolean; engine: string }>>
+  setVoiceClipping(opts: { enabled: boolean; phrases: VoiceTriggerPhrase[] }): Promise<IpcResult<{ enabled: boolean; phrases: VoiceTriggerPhrase[] }>>
+  startVoiceTest(): Promise<IpcResult<void>>
+  stopVoiceTest(): Promise<IpcResult<void>>
+
+  // Native overlay
+  getNativeOverlay(): Promise<IpcResult<{ enabled: boolean; corner: OverlayCorner; showStatus: boolean; available: boolean }>>
+  setNativeOverlay(opts: { enabled: boolean; corner: OverlayCorner; showStatus: boolean }): Promise<IpcResult<{ enabled: boolean; corner: OverlayCorner; showStatus: boolean }>>
+  testNativeOverlay(): Promise<IpcResult<boolean>>
+
+  // Discord RPC & Webhook
+  getDiscordSettings(): Promise<IpcResult<{ rpcEnabled: boolean; webhookUrl: string }>>
+  setDiscordSettings(opts: { rpcEnabled: boolean; webhookUrl: string }): Promise<IpcResult<{ rpcEnabled: boolean; webhookUrl: string }>>
+  shareClipToDiscordWebhook(file: string, message?: string): Promise<IpcResult<{ sizeBytes: number }>>
 
   on(event: 'obs-status', handler: (s: { status: ObsStatus; message?: string }) => void): () => void
   on(event: 'clip-saved', handler: (p?: { clipPath?: string }) => void): () => void
@@ -235,6 +285,9 @@ export interface RewindApi {
   on(event: 'play-notification-sound', handler: () => void): () => void
   on(event: 'profiles-changed', handler: (p: { activeProfile: number }) => void): () => void
   on(event: 'window-state', handler: (s: { maximized: boolean }) => void): () => void
+  on(event: 'bookmark-added', handler: (b: ClipBookmark) => void): () => void
+  on(event: 'voice-test-detected', handler: (p: { phrase: string }) => void): () => void
+  on(event: 'stt-progress', handler: (p: { percent: number; stage: string }) => void): () => void
 }
 
 const bridge = (window as unknown as { electronAPI?: RewindApi }).electronAPI

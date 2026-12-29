@@ -29,6 +29,13 @@ import { useBackgroundAction, useObsStatus } from '../lib/context'
 import { HotkeyChip, VolumeControl } from './audio-controls'
 import { HotkeyDialog } from './record'
 import { Select, SettingSelect, SettingSwitchRow, type Option } from './controls'
+import {
+  AutoClipSection,
+  IntegrationsSection,
+  OverlaySection,
+  StorageEstimatorAndBufferRow,
+  VoiceClipSection,
+} from './settings-extras'
 import { Button, Badge, InlineSpinner, Menu, MenuItem, PathRow, Row, Section, SectionHeading, cn } from './ui'
 import {
   ALLOWED_FPS,
@@ -884,6 +891,8 @@ function QualitySection() {
           </Row>
         ) : null}
 
+        <StorageEstimatorAndBufferRow />
+
         <p className="border-t border-line/40 pt-2 text-[11px] text-ink-faint">
           If the selected encoder fails, encoding falls back to x264 (CPU).
         </p>
@@ -901,6 +910,8 @@ const HOTKEY_ROWS: { action: HotkeyAction; label: string }[] = [
   { action: 'save-quick-clip', label: 'Save Quick Clip' },
   { action: 'screenshot', label: 'Screenshot' },
   { action: 'toggle-record', label: 'Start / Stop Recording' },
+  { action: 'bookmark', label: 'Add Bookmark' },
+  { action: 'ptt', label: 'Push-to-Talk (Mic)' },
 ]
 
 /**
@@ -1076,22 +1087,46 @@ function ProfilesSection() {
   )
 }
 
-function HotkeysSection() {  const client = useQueryClient()
+function HotkeysSection() {
+  const client = useQueryClient()
   const { data } = useQuery(hotkeysQuery)
+  const { data: pressModes } = useQuery({
+    queryKey: ['hotkeyPressModes'],
+    queryFn: () => read(api.getHotkeyPressModes(), {} as Partial<Record<HotkeyAction, 'tap' | 'long-press' | 'hold'>>),
+  })
   const [editing, setEditing] = useState<HotkeyAction | null>(null)
 
   const hotkeys: Partial<Record<HotkeyAction, string>> = data ?? {}
+
+  const changeMode = async (action: HotkeyAction, mode: 'tap' | 'long-press' | 'hold') => {
+    await api.setHotkeyPressMode(action, mode)
+    await client.invalidateQueries({ queryKey: ['hotkeyPressModes'] })
+  }
 
   return (
     <Section icon={<Keyboard className="h-4 w-4" />} title="Hotkeys">
       <div className="space-y-2">
         {HOTKEY_ROWS.map(({ action, label }) => (
-          <div key={action} className="flex items-center justify-between gap-4">
+          <div key={action} className="flex items-center justify-between gap-3">
             <span className="text-[13px] font-medium">{label}</span>
-            <HotkeyChip hotkey={hotkeys[action] ?? ''} onClick={() => setEditing(action)} />
+            <div className="flex items-center gap-2">
+              <select
+                value={pressModes?.[action] ?? (action === 'ptt' ? 'hold' : 'tap')}
+                aria-label={`${label} press mode`}
+                onChange={(e) => void changeMode(action, e.target.value as 'tap' | 'long-press' | 'hold')}
+                className="h-7 rounded border border-line bg-raised px-1.5 text-[11px] text-ink"
+              >
+                <option value="tap">Tap</option>
+                <option value="long-press">Long Press</option>
+                <option value="hold">Hold</option>
+              </select>
+              <HotkeyChip hotkey={hotkeys[action] ?? ''} onClick={() => setEditing(action)} />
+            </div>
           </div>
         ))}
-        <p className="text-[11px] text-ink-faint">Click a hotkey to rebind it</p>
+        <p className="text-[11px] text-ink-faint">
+          Click any hotkey to rebind — supports keyboard combos, mouse side buttons / wheel, and Xbox/XInput gamepads.
+        </p>
       </div>
 
       <HotkeyDialog
@@ -1173,9 +1208,12 @@ export const SETTINGS_SECTIONS = {
   audio: [AudioSection],
   encoder: [QualitySection],
   profiles: [ProfilesSection],
-  // Storage owns every path and every door to the app's own files.
+  autoclip: [AutoClipSection],
+  voice: [VoiceClipSection],
+  overlay: [OverlaySection],
   storage: [ReplaysSection, ScreenshotsSection, UsageSection, DataSection],
   hotkeys: [HotkeysSection],
+  integrations: [IntegrationsSection],
   system: [NotificationsSection, StartupSection, VersionFooter],
 } as const
 

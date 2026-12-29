@@ -172,9 +172,52 @@ api.editorSaveClip = invoke(IPC.editorSaveClip)
 api.editorCancel = invoke(IPC.editorCancel)
 api.editorExport = invoke(IPC.editorExport)
 api.editorExportCancel = invoke(IPC.editorExportCancel)
+api.editorAutoSubtitles = invoke(IPC.editorAutoSubtitles)
 api.copyClip = invoke(IPC.copyClip)
 api.getExportThreads = invoke(IPC.getExportThreads)
 api.setExportThreads = invoke(IPC.setExportThreads)
+
+// Bookmarks
+api.addBookmark = invoke(IPC.addBookmark)
+api.getClipBookmarks = invoke(IPC.getClipBookmarks)
+api.setClipBookmarks = invoke(IPC.setClipBookmarks)
+
+// Library organization
+api.setClipFavorite = invoke(IPC.setClipFavorite)
+api.setClipTags = invoke(IPC.setClipTags)
+api.trashClip = invoke(IPC.trashClip)
+api.restoreClip = invoke(IPC.restoreClip)
+api.emptyTrash = invoke(IPC.emptyTrash)
+api.purgeTempFiles = invoke(IPC.purgeTempFiles)
+api.startClipDrag = (filePath: string) => ipcRenderer.send('start-clip-drag', filePath)
+
+// Buffer storage mode
+api.getBufferStorageMode = invoke(IPC.getBufferStorageMode)
+api.setBufferStorageMode = invoke(IPC.setBufferStorageMode)
+
+// Hotkey press modes
+api.getHotkeyPressModes = invoke(IPC.getHotkeyPressModes)
+api.setHotkeyPressMode = invoke(IPC.setHotkeyPressMode)
+
+// Riot auto-clip
+api.getRiotAutoClip = invoke(IPC.getRiotAutoClip)
+api.setRiotAutoClip = invoke(IPC.setRiotAutoClip)
+
+// Offline voice clipping
+api.getVoiceClipping = invoke(IPC.getVoiceClipping)
+api.setVoiceClipping = invoke(IPC.setVoiceClipping)
+api.startVoiceTest = invoke(IPC.startVoiceTest)
+api.stopVoiceTest = invoke(IPC.stopVoiceTest)
+
+// Native overlay
+api.getNativeOverlay = invoke(IPC.getNativeOverlay)
+api.setNativeOverlay = invoke(IPC.setNativeOverlay)
+api.testNativeOverlay = invoke(IPC.testNativeOverlay)
+
+// Discord RPC & Webhook
+api.getDiscordSettings = invoke(IPC.getDiscordSettings)
+api.setDiscordSettings = invoke(IPC.setDiscordSettings)
+api.shareClipToDiscordWebhook = invoke(IPC.shareClipToDiscordWebhook)
 
 /**
  * Subscribes to a main-process push event. Returns an unsubscribe function.

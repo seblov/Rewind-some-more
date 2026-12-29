@@ -2,6 +2,8 @@ import { BrowserWindow, screen } from 'electron'
 import path from 'node:path'
 import { scope } from './logger.js'
 import { devServerUrl } from './window.js'
+import { getSetting } from './store.js'
+import { showNativeOverlayToast } from './native-overlay.js'
 import type { BufferStatus } from '@shared/types.js'
 
 const log = scope('Notification')
@@ -90,6 +92,16 @@ export function notify(type: BufferStatus, deps: NotifyDeps, message?: string, t
   if (inExclusiveFullscreen()) {
     log.info(`Notification suppressed (exclusive fullscreen app active): ${type}`)
     return
+  }
+
+  // Prefer the tiny native Rust Win32 overlay helper when enabled — avoids
+  // spinning up a second Chromium BrowserWindow and stays crisp over borderless games.
+  if (getSetting('nativeOverlayEnabled')) {
+    const shown = showNativeOverlayToast(type, title ?? type, message, NOTIFICATION_LIFETIME_MS)
+    if (shown) {
+      log.info(`Shown via native overlay: ${type}${title ? ` - ${title}` : ''}`)
+      return
+    }
   }
 
   dismissPanel()

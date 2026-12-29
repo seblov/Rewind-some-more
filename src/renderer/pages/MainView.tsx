@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { PanelRight } from 'lucide-react'
-import { api } from '../lib/api'
-import { QK, bufferActiveQuery, configQuery, sourceNameQuery } from '../lib/queries'
+import { LayoutGrid, PanelRight } from 'lucide-react'
+import { api, read } from '../lib/api'
+import { QK, bufferActiveQuery, clipsQuery, configQuery, screenshotsQuery, sourceNameQuery } from '../lib/queries'
 import { useBackgroundAction, useObsStatus } from '../lib/context'
 import { useClipEvents, useProfileEvents } from '../lib/hooks'
 import { Titlebar } from '../components/titlebar'
 import { Deck } from '../components/deck'
 import { Rail } from '../components/rail'
+import { LibraryView } from '../components/library'
+import { ScreenshotEditor } from '../components/screenshot-editor'
 import { Button, cn } from '../components/ui'
+import type { ScreenshotInfo } from '@shared/types.js'
 type View = 'clips' | 'screenshots'
 
 // The rail is a resizable column. Its width is a view preference, like the
@@ -78,6 +81,8 @@ export function MainView() {
   // narrow window (or a blip while it starts) cannot quietly eat the choice.
   const [preferredRail, setPreferredRail] = useState(readRailWidth)
   const [railCollapsed, setRailCollapsed] = useState(false)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [editingShot, setEditingShot] = useState<ScreenshotInfo | null>(null)
   const [paneSpace, setPaneSpace] = useState(() => window.innerWidth)
   const [resizing, setResizing] = useState(false)
   const panesRef = useRef<HTMLDivElement | null>(null)
@@ -160,6 +165,18 @@ export function MainView() {
   const { data: config } = useQuery(configQuery)
   const { data: source } = useQuery(sourceNameQuery)
   const { data: bufferState } = useQuery(bufferActiveQuery)
+  const { data: clips = [] } = useQuery({ ...clipsQuery, enabled: libraryOpen })
+  const { data: screenshots = [] } = useQuery({ ...screenshotsQuery, enabled: libraryOpen })
+  const { data: storageUsage } = useQuery({
+    queryKey: QK.setting('storage-usage'),
+    queryFn: () => read(api.getStorageUsage(), null),
+    enabled: libraryOpen,
+  })
+  const { data: discordCfg } = useQuery({
+    queryKey: ['discordSettings'],
+    queryFn: () => read(api.getDiscordSettings(), { rpcEnabled: false, webhookUrl: '' }),
+    enabled: libraryOpen,
+  })
   const bufferActive = bufferState?.active ?? false
 
   useClipEvents(() => setLastSaved(Date.now()))
@@ -239,24 +256,115 @@ export function MainView() {
     })
   }, [runAction])
 
+  if (libraryOpen) {
+    return (
+      <div className="relative flex h-full flex-col overflow-hidden">
+        <Titlebar
+          title="Library"
+          trailing={
+            <button
+              type="button"
+              onClick={() => setLibraryOpen(false)}
+              title="Back to Capture Deck"
+              className="flex h-7 items-center gap-1.5 rounded px-2 text-xs text-ink-muted transition-colors hover:bg-raised hover:text-ink"
+            >
+              Deck
+            </button>
+          }
+        />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <LibraryView
+            clips={clips}
+            screenshots={screenshots}
+            storageUsage={storageUsage}
+            discordWebhookConfigured={Boolean(discordCfg?.webhookUrl)}
+            onOpenEditor={(clip) => void api.openClipEditor(clip.path)}
+            onOpenScreenshot={(shot) => setEditingShot(shot)}
+            onRenameClip={async (clip, newName) => {
+              await expect(api.renameClip(clip.path, newName), 'Failed to rename clip')
+              await client.invalidateQueries({ queryKey: QK.clips })
+            }}
+            onDeleteClip={async (clip) => {
+              await expect(api.deleteClip(clip.path, 'local'), 'Failed to delete clip')
+              await client.invalidateQueries({ queryKey: QK.clips })
+            }}
+            onTrashClip={async (clip) => {
+              await expect(api.trashClip(clip.path), 'Failed to move clip to trash')
+              await client.invalidateQueries({ queryKey: QK.clips })
+            }}
+            onRestoreClip={async (clip) => {
+              await expect(api.restoreClip(clip.path), 'Failed to restore clip')
+              await client.invalidateQueries({ queryKey: QK.clips })
+            }}
+            onEmptyTrash={async () => {
+              await expect(api.emptyTrash(), 'Failed to empty trash')
+              await client.invalidateQueries({ queryKey: QK.clips })
+            }}
+            onToggleFavorite={async (clip, fav) => {
+              await expect(api.setClipFavorite(clip.path, fav), 'Failed to update favorite')
+              await client.invalidateQueries({ queryKey: QK.clips })
+            }}
+            onUpdateTags={async (clip, tags) => {
+              await expect(api.setClipTags(clip.path, tags), 'Failed to update tags')
+              await client.invalidateQueries({ queryKey: QK.clips })
+            }}
+            onShowInFolder={(clip) => void api.showClipInFolder(clip.path)}
+            onCopyClip={(clip) => void api.copyClip(clip.path)}
+            onShareWebhook={async (clip) => {
+              await expect(api.shareClipToDiscordWebhook(clip.path), 'Failed to share to Discord')
+            }}
+            onStartDrag={(clipPath) => api.startClipDrag(clipPath)}
+            onPurgeTemp={async () => {
+              await expect(api.purgeTempFiles(), 'Failed to purge temp files')
+              await client.invalidateQueries({ queryKey: QK.setting('storage-usage') })
+            }}
+            onClose={() => setLibraryOpen(false)}
+          />
+        </div>
+        {editingShot ? (
+          <ScreenshotEditor
+            shot={editingShot}
+            onClose={() => {
+              setEditingShot(null)
+              void client.invalidateQueries({ queryKey: QK.screenshots })
+            }}
+          />
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <div className="relative flex h-full flex-col overflow-hidden">
       <Titlebar
         trailing={
-          <button
-            type="button"
-            data-testid="toggle-rail"
-            onClick={() => setRailCollapsed((v) => !v)}
-            aria-pressed={!railCollapsed}
-            aria-label={railCollapsed ? 'Show clips sidebar' : 'Hide clips sidebar'}
-            title={railCollapsed ? 'Show Clips Sidebar (Ctrl+\\)' : 'Hide Clips Sidebar (Ctrl+\\)'}
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-raised hover:text-ink',
-              railCollapsed ? 'text-ink-faint' : 'text-ink-muted',
-            )}
-          >
-            <PanelRight className="h-4 w-4" strokeWidth={1.5} />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="open-library"
+              onClick={() => setLibraryOpen(true)}
+              aria-label="Open Full Library"
+              title="Open Full Library (Search, Timeline, Theater Player & Storage)"
+              className="flex h-7 items-center gap-1 rounded px-2 text-xs text-ink-muted transition-colors hover:bg-raised hover:text-ink"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <span className="max-[640px]:hidden">Library</span>
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-rail"
+              onClick={() => setRailCollapsed((v) => !v)}
+              aria-pressed={!railCollapsed}
+              aria-label={railCollapsed ? 'Show clips sidebar' : 'Hide clips sidebar'}
+              title={railCollapsed ? 'Show Clips Sidebar (Ctrl+\\)' : 'Hide Clips Sidebar (Ctrl+\\)'}
+              className={cn(
+                'flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-raised hover:text-ink',
+                railCollapsed ? 'text-ink-faint' : 'text-ink-muted',
+              )}
+            >
+              <PanelRight className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </div>
         }
       />
 

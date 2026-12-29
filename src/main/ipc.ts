@@ -115,6 +115,15 @@ export interface Services {
    * `toggleReplay`, so nothing else consumes `finishedOnTeardown` for it.
    */
   registerFinishedFromBufferStop: (finished: string) => void
+  /** Optional hooks wired by index.ts for new Medal-inspired features. */
+  addBookmarkHotkey?: () => void
+  setPttActive?: (active: boolean) => void
+  onRiotAutoClipChanged?: (cfg: import('@shared/types.js').RiotAutoClipConfig) => void
+  onVoiceClippingChanged?: (enabled: boolean, phrases: import('@shared/types.js').VoiceTriggerPhrase[]) => void
+  getVoiceState?: () => { running: boolean; engine: string }
+  startVoiceTest?: () => Promise<void>
+  stopVoiceTest?: () => void
+  onDiscordSettingsChanged?: (rpcEnabled: boolean) => void
   /** Switches to a profile and returns the index that ended up applied. */
   applyProfile: (index: number) => Promise<number>
   getProfiles: () => { profiles: Profile[]; activeProfile: number }
@@ -1436,9 +1445,21 @@ export function registerIpc(s: Services): void {
       screenshot: () => void s.takeScreenshotHotkey(),
       'save-quick-clip': () => void s.saveQuickClip(),
       'toggle-record': () => void s.toggleRecording?.(),
+      bookmark: () => void s.addBookmarkHotkey?.(),
+      ptt: () => void s.setPttActive?.(true),
+    }
+    const HOTKEY_RELEASES: Partial<Record<import('./hotkey.js').HotkeyAction, () => void>> = {
+      ptt: () => void s.setPttActive?.(false),
     }
 
-    if (!hk.registerHotkey(action as any, accelerator, HOTKEY_CALLBACKS[action as import('./hotkey.js').HotkeyAction])) {
+    if (
+      !hk.registerHotkey(
+        action as any,
+        accelerator,
+        HOTKEY_CALLBACKS[action as import('./hotkey.js').HotkeyAction],
+        HOTKEY_RELEASES[action as import('./hotkey.js').HotkeyAction],
+      )
+    ) {
       return fail('Unsupported key combination')
     }
     setSetting(hk.HOTKEYS[action as any].setting, accelerator)
@@ -1603,6 +1624,321 @@ export function registerIpc(s: Services): void {
     require('./notification.js').dismissPanel()
     return ok()
   })
+
+  // -------------------------------------------------------------------------
+  // Local STT Auto-Subtitles
+  // -------------------------------------------------------------------------
+
+  handle(IPC.editorAutoSubtitles, async (req: unknown) => {
+    if (!req || typeof req !== 'object') return fail('Invalid subtitle request')
+    const r = req as { clipPath?: unknown; trackStreams?: unknown; mode?: unknown }
+    const resolved = resolveVideo(r.clipPath, s, 'editor-auto-subtitles')
+    if ('error' in resolved) return resolved
+    const streams = Array.isArray(r.trackStreams)
+      ? r.trackStreams.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+      : [0]
+    const mode = r.mode === 'word' ? 'word' : 'sentence'
+    const { generateSubtitlesLocal } = require('./stt.js') as typeof import('./stt.js')
+    const win = s.getMainWindow()
+    const result = await generateSubtitlesLocal({
+      clipPath: resolved.path,
+      trackStreams: streams.length ? streams : [0],
+      mode,
+      onProgress: (percent, stage) => {
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (!w.isDestroyed()) w.webContents.send('stt-progress', { percent, stage })
+        }
+        void win
+      },
+    })
+    return ok(result)
+  })
+
+  // -------------------------------------------------------------------------
+  // Bookmarks
+  // -------------------------------------------------------------------------
+
+  handle(IPC.addBookmark, (label: unknown) => {
+    const { recordLiveBookmark } = require('./bookmarks.js') as typeof import('./bookmarks.js')
+    const bm = recordLiveBookmark(typeof label === 'string' && label.trim() ? label.trim() : 'Bookmark', 'manual')
+    s.notify('saved', bm.label, 'Bookmark added')
+    const win = s.getMainWindow()
+    if (win && !win.isDestroyed()) win.webContents.send('bookmark-added', bm)
+    return ok(bm)
+  })
+
+  handle(IPC.getClipBookmarks, (file: unknown) => {
+    const resolved = resolveVideo(file, s, 'get-clip-bookmarks')
+    if ('error' in resolved) return resolved
+    const meta = getClipMeta(resolved.path)
+    return ok(meta?.bookmarks ?? [])
+  })
+
+  handle(IPC.setClipBookmarks, (file: unknown, bookmarks: unknown) => {
+    const resolved = resolveVideo(file, s, 'set-clip-bookmarks')
+    if ('error' in resolved) return resolved
+    if (!Array.isArray(bookmarks)) return fail('Invalid bookmarks list')
+    setClipMeta(resolved.path, { bookmarks })
+    return ok(bookmarks)
+  })
+
+  // -------------------------------------------------------------------------
+  // Library organization (Favorites, Tags, Trash, Temp Cleanup, Drag-Out)
+  // -------------------------------------------------------------------------
+
+  handle(IPC.setClipFavorite, (file: unknown, favorite: unknown) => {
+    const resolved = resolveVideo(file, s, 'set-clip-favorite')
+    if ('error' in resolved) return resolved
+    if (typeof favorite !== 'boolean') return fail('Invalid favorite value')
+    setClipMeta(resolved.path, { favorite })
+    return ok(favorite)
+  })
+
+  handle(IPC.setClipTags, (file: unknown, tags: unknown) => {
+    const resolved = resolveVideo(file, s, 'set-clip-tags')
+    if ('error' in resolved) return resolved
+    if (!Array.isArray(tags)) return fail('Invalid tags list')
+    const clean = [...new Set(tags.map((t) => String(t).trim().replace(/^#/, '').slice(0, 30)).filter(Boolean))]
+    setClipMeta(resolved.path, { tags: clean })
+    return ok(clean)
+  })
+
+  handle(IPC.trashClip, (file: unknown) => {
+    const resolved = resolveVideo(file, s, 'trash-clip')
+    if ('error' in resolved) return resolved
+    setClipMeta(resolved.path, { trashedAt: Date.now() })
+    return ok()
+  })
+
+  handle(IPC.restoreClip, (file: unknown) => {
+    const resolved = resolveVideo(file, s, 'restore-clip')
+    if ('error' in resolved) return resolved
+    setClipMeta(resolved.path, { trashedAt: null })
+    return ok()
+  })
+
+  handle(IPC.emptyTrash, () => {
+    const { getAllClipMeta } = require('./clip-meta.js') as typeof import('./clip-meta.js')
+    const { deleteClip } = require('./clip-manager.js') as typeof import('./clip-manager.js')
+    const { invalidateThumbnail } = require('./thumbnail.js')
+    const all = getAllClipMeta()
+    let deleted = 0
+    for (const [p, meta] of Object.entries(all)) {
+      if (meta.trashedAt) {
+        try {
+          deleteClip(p, 'local', invalidateThumbnail)
+          deleted++
+        } catch (e) {
+          log.warn(`Failed to purge trashed clip ${p}:`, e)
+        }
+      }
+    }
+    return ok({ deleted })
+  })
+
+  handle(IPC.purgeTempFiles, () => {
+    const os = require('node:os') as typeof import('node:os')
+    const dirs = [
+      path.join(os.tmpdir(), 'rewind-editor-preview'),
+      path.join(os.tmpdir(), 'rewind-recording'),
+      path.join(app.getPath('userData'), 'thumbnails'),
+    ]
+    let freedBytes = 0
+    const walkSizeAndDelete = (dir: string) => {
+      if (!fs.existsSync(dir)) return
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        try {
+          if (entry.isDirectory()) {
+            walkSizeAndDelete(full)
+            fs.rmdirSync(full)
+          } else {
+            freedBytes += fs.statSync(full).size
+            fs.unlinkSync(full)
+          }
+        } catch {
+          /* skip locked files */
+        }
+      }
+    }
+    for (const d of dirs) walkSizeAndDelete(d)
+    return ok({ freedBytes })
+  })
+
+  ipcMain.on('start-clip-drag', (event, filePath: unknown) => {
+    const resolved = resolveVideo(filePath, s, 'start-clip-drag')
+    if ('error' in resolved || !fs.existsSync(resolved.path)) return
+    const { nativeImage } = require('electron') as typeof import('electron')
+    const iconPath = path.join(app.getAppPath(), 'assets', 'favicon.ico')
+    const icon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty()
+    try {
+      event.sender.startDrag({ file: resolved.path, icon })
+    } catch (e) {
+      log.warn('startDrag failed:', e)
+    }
+  })
+
+  // -------------------------------------------------------------------------
+  // Buffer storage mode (memory vs disk-spilled)
+  // -------------------------------------------------------------------------
+
+  handle(IPC.getBufferStorageMode, () => ok(getSetting('bufferStorageMode')))
+
+  handle(IPC.setBufferStorageMode, async (mode: unknown) => {
+    if (mode !== 'memory' && mode !== 'disk') return fail('Invalid buffer storage mode')
+    setSetting('bufferStorageMode', mode)
+    if (obsCore().isInitialized() && replay().rebuildAndRestart) {
+      await withStatus(OBS_STATUS_MESSAGES.changingSettings, () => replay().rebuildAndRestart())
+    }
+    return ok(mode)
+  })
+
+  // -------------------------------------------------------------------------
+  // Hotkey press modes (tap / long-press / hold)
+  // -------------------------------------------------------------------------
+
+  handle(IPC.getHotkeyPressModes, () => ok(require('./hotkey.js').getHotkeyPressModes()))
+
+  handle(IPC.setHotkeyPressMode, (action: unknown, mode: unknown) => {
+    const hk = require('./hotkey.js')
+    if (!hk.ACTIONS.includes(action)) return fail('Unknown hotkey action')
+    if (mode !== 'tap' && mode !== 'long-press' && mode !== 'hold') return fail('Invalid press mode')
+    hk.setHotkeyPressMode(action, mode)
+    return ok(hk.getHotkeyPressModes())
+  })
+
+  // -------------------------------------------------------------------------
+  // Riot Auto-Clip (LoL & Valorant)
+  // -------------------------------------------------------------------------
+
+  handle(IPC.getRiotAutoClip, () => ok(getSetting('riotAutoClip')))
+
+  handle(IPC.setRiotAutoClip, (cfg: unknown) => {
+    if (!cfg || typeof cfg !== 'object') return fail('Invalid Riot auto-clip config')
+    const next = { ...getSetting('riotAutoClip'), ...(cfg as any) }
+    setSetting('riotAutoClip', next)
+    s.onRiotAutoClipChanged?.(next)
+    return ok(next)
+  })
+
+  // -------------------------------------------------------------------------
+  // Offline Voice Clipping
+  // -------------------------------------------------------------------------
+
+  handle(IPC.getVoiceClipping, () => {
+    const state = s.getVoiceState?.() ?? { running: false, engine: 'unavailable' }
+    return ok({
+      enabled: getSetting('voiceClippingEnabled'),
+      phrases: getSetting('voiceTriggerPhrases'),
+      running: state.running,
+      engine: state.engine,
+    })
+  })
+
+  handle(IPC.setVoiceClipping, (opts: unknown) => {
+    if (!opts || typeof opts !== 'object') return fail('Invalid voice clipping settings')
+    const o = opts as { enabled?: boolean; phrases?: any[] }
+    const enabled = typeof o.enabled === 'boolean' ? o.enabled : getSetting('voiceClippingEnabled')
+    const phrases = Array.isArray(o.phrases) ? o.phrases : getSetting('voiceTriggerPhrases')
+    setSetting('voiceClippingEnabled', enabled)
+    setSetting('voiceTriggerPhrases', phrases)
+    s.onVoiceClippingChanged?.(enabled, phrases)
+    return ok({ enabled, phrases })
+  })
+
+  handle(IPC.startVoiceTest, async () => {
+    await s.startVoiceTest?.()
+    return ok()
+  })
+
+  handle(IPC.stopVoiceTest, () => {
+    s.stopVoiceTest?.()
+    return ok()
+  })
+
+  // -------------------------------------------------------------------------
+  // Native Lightweight In-Game Overlay
+  // -------------------------------------------------------------------------
+
+  handle(IPC.getNativeOverlay, () => {
+    const { isNativeOverlayAvailable } = require('./native-overlay.js') as typeof import('./native-overlay.js')
+    return ok({
+      enabled: getSetting('nativeOverlayEnabled'),
+      corner: getSetting('nativeOverlayCorner'),
+      showStatus: getSetting('nativeOverlayShowStatus'),
+      available: isNativeOverlayAvailable(),
+    })
+  })
+
+  handle(IPC.setNativeOverlay, (opts: unknown) => {
+    if (!opts || typeof opts !== 'object') return fail('Invalid overlay settings')
+    const o = opts as any
+    const enabled = typeof o.enabled === 'boolean' ? o.enabled : getSetting('nativeOverlayEnabled')
+    const corner = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(o.corner)
+      ? o.corner
+      : getSetting('nativeOverlayCorner')
+    const showStatus = typeof o.showStatus === 'boolean' ? o.showStatus : getSetting('nativeOverlayShowStatus')
+    setSetting('nativeOverlayEnabled', enabled)
+    setSetting('nativeOverlayCorner', corner)
+    setSetting('nativeOverlayShowStatus', showStatus)
+    const { configureNativeOverlay } = require('./native-overlay.js') as typeof import('./native-overlay.js')
+    configureNativeOverlay({ enabled, corner, showStatus })
+    return ok({ enabled, corner, showStatus })
+  })
+
+  handle(IPC.testNativeOverlay, () => {
+    const { showNativeOverlayToast } = require('./native-overlay.js') as typeof import('./native-overlay.js')
+    const shown = showNativeOverlayToast('saved', 'Rewind Overlay Active', 'Crisp native Win32 toast', 3000)
+    return ok(shown)
+  })
+
+  // -------------------------------------------------------------------------
+  // Discord Rich Presence & Quick Webhook Share
+  // -------------------------------------------------------------------------
+
+  handle(IPC.getDiscordSettings, () =>
+    ok({
+      rpcEnabled: getSetting('discordRpcEnabled'),
+      webhookUrl: getSetting('discordWebhookUrl'),
+    }),
+  )
+
+  handle(IPC.setDiscordSettings, (opts: unknown) => {
+    if (!opts || typeof opts !== 'object') return fail('Invalid Discord settings')
+    const o = opts as { rpcEnabled?: boolean; webhookUrl?: string }
+    const rpcEnabled = typeof o.rpcEnabled === 'boolean' ? o.rpcEnabled : getSetting('discordRpcEnabled')
+    const webhookUrl = typeof o.webhookUrl === 'string' ? o.webhookUrl.trim() : getSetting('discordWebhookUrl')
+    setSetting('discordRpcEnabled', rpcEnabled)
+    setSetting('discordWebhookUrl', webhookUrl)
+    s.onDiscordSettingsChanged?.(rpcEnabled)
+    return ok({ rpcEnabled, webhookUrl })
+  })
+
+  handle(IPC.shareClipToDiscordWebhook, async (file: unknown, message: unknown) => {
+    const resolved = resolveVideo(file, s, 'share-clip-to-discord-webhook')
+    if ('error' in resolved) return resolved
+    const webhookUrl = getSetting('discordWebhookUrl')
+    if (!webhookUrl) return fail('Set a Discord Webhook URL in Settings > Integrations first')
+    const { shareClipViaWebhook } = require('./discord-webhook.js') as typeof import('./discord-webhook.js')
+    const { exportClip } = require('./export.js')
+    const { probeClip } = require('./ffmpeg.js')
+    const res = await shareClipViaWebhook({
+      webhookUrl,
+      clipPath: resolved.path,
+      message: typeof message === 'string' ? message : undefined,
+      compressClip: async (clipPath, targetMb) => {
+        const info = await probeClip(clipPath)
+        const dur = info?.durationSec ?? 30
+        const exp = await exportClip(
+          { clipPath, startSec: 0, endSec: dur, targetMb, maxMb: targetMb },
+          { outputRoot: outputRoot() },
+        )
+        return exp.path
+      },
+    })
+    if (!res.ok) return fail(res.error)
+    return ok({ sizeBytes: res.sizeBytes })
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -1646,11 +1982,15 @@ export async function saveClipAndNotify(s: Services, action?: HotkeyAction): Pro
   }
 
   const moved = cm.moveIntoSourceFolder(savedPath, sourceName, outputRoot)
+  const { consumeBookmarksForClip } = require('./bookmarks.js') as typeof import('./bookmarks.js')
+  const now = Date.now()
+  const clipBookmarks = consumeBookmarksForClip(now, getSetting('bufferDuration') || 60)
 
   meta.setClipMeta(moved, {
-    recordedAt: Date.now(),
+    recordedAt: now,
     source: sourceName,
     audioTracks: s.obsCore.audioTrackLabels(),
+    ...(clipBookmarks.length ? { bookmarks: clipBookmarks } : {}),
   })
 
   // Notify immediately so the user gets instant feedback; probing for the log line
@@ -1962,7 +2302,10 @@ function isSaveClipArgs(v: unknown): v is {
         Number.isInteger(t.stream) &&
         t.stream >= 0 &&
         t.stream < 6 &&
-        isUnitInterval(t.volume),
+        typeof t.volume === 'number' &&
+        Number.isFinite(t.volume) &&
+        t.volume >= 0 &&
+        t.volume <= 4,
     )
   )
 }

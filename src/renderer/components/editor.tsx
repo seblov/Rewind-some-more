@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pause, Play, Scissors } from 'lucide-react'
+import { Copy, Keyboard, Maximize2, Pause, Play, Scissors, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react'
 import { api, clipUrl, formatBytes, formatDuration, messageOf } from '../lib/api'
 import { usePreviewAudio } from '../lib/editor-audio'
 import { Button, CenteredSpinner, Dialog, ProgressBar, cn } from './ui'
+import { EditorPanels } from './editor-panels'
+import { EditorPreviewOverlay, computePreviewVideoStyle } from './editor-preview-overlay'
+import { EditorShortcutsModal } from './editor-shortcuts-modal'
+import { hasActiveEditorEffects, type EditorEffectsPayload } from '@shared/editor-effects.js'
 import {
   canSave,
   cutAt,
@@ -46,6 +50,7 @@ function VideoPreview({
   onDurationChange,
   onPlayStateChange,
   onError,
+  style,
 }: {
   src: string
   videoRef: React.MutableRefObject<HTMLVideoElement | null>
@@ -53,6 +58,7 @@ function VideoPreview({
   onDurationChange: (d: number) => void
   onPlayStateChange: (playing: boolean) => void
   onError: (msg: string) => void
+  style?: React.CSSProperties
 }) {
   useEffect(() => {
     const el = videoRef.current
@@ -95,7 +101,7 @@ function VideoPreview({
     }
   }, [src, videoRef, onTimeUpdate, onDurationChange, onPlayStateChange, onError])
 
-  return <video ref={videoRef} src={src} preload="auto" controls={false} className="max-h-full max-w-full" />
+  return <video ref={videoRef} src={src} preload="auto" controls={false} style={style} className="max-h-full max-w-full" />
 }
 
 /** Seconds to a percentage of the timeline, clamped to [0, 100]. */
@@ -138,6 +144,22 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
   const [confirmReplace, setConfirmReplace] = useState(false)
 
   const [duration, setDuration] = useState(0)
+  const [effects, setEffects] = useState<EditorEffectsPayload>({})
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null)
+  const [showInspector, setShowInspector] = useState(true)
+  const [showShortcuts, setShowShortcuts] = useState(false)
+  const [timelineZoom, setTimelineZoom] = useState(1)
+  const [copiedPiece, setCopiedPiece] = useState<Keep | null>(null)
+  const [sttBusy, setSttBusy] = useState(false)
+  const [sttProgress, setSttProgress] = useState(0)
+  const [sttStatus, setSttStatus] = useState('')
+
+  useEffect(() => {
+    return api.on('stt-progress', (p) => {
+      setSttProgress(p.percent)
+      setSttStatus(p.stage)
+    })
+  }, [])
   /*
    * The edit, with its own undo history.
    *
@@ -716,7 +738,14 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
     setSavePercent(0)
     setSaveError(null)
     try {
-      const res = await api.editorSaveClip({ clipPath, items, mode, trackVolumes, name: clipName })
+      const res = await api.editorSaveClip({
+        clipPath,
+        items,
+        mode,
+        trackVolumes,
+        name: clipName,
+        effects: hasActiveEditorEffects(effects) ? effects : undefined,
+      })
       if (!res.success) {
         setSaveError(res.error || 'Failed to save clip')
         setSaving(null)
@@ -728,6 +757,97 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
       setSaving(null)
     }
   }
+
+  const removeAllGaps = useCallback(() => {
+    const next = items.filter((it) => it.kind !== 'gap')
+    if (next.length === items.length || next.length === 0) return
+    commit({ items: next, selected: [] })
+  }, [items, commit])
+
+  const duplicateSelected = useCallback(() => {
+    const target = items.find((it): it is Keep => it.kind === 'keep' && selected.includes(it.id))
+    if (!target) return
+    const idx = items.indexOf(target)
+    const copy: Keep = { id: nextId(), kind: 'keep', srcIn: target.srcIn, srcOut: target.srcOut }
+    const next = [...items.slice(0, idx + 1), copy, ...items.slice(idx + 1)]
+    commit({ items: next, selected: [copy.id] })
+  }, [items, selected, commit, nextId])
+
+  const handleAutoSubtitles = useCallback(
+    async (streams: number[], mode: 'sentence' | 'word') => {
+      setSttBusy(true)
+      setSttProgress(5)
+      setSttStatus('Extracting audio…')
+      try {
+        const res = await api.editorAutoSubtitles({ clipPath, trackStreams: streams, mode })
+        if (!res.success) throw new Error(res.error || 'Auto-subtitles failed')
+        setEffects((prev) => ({ ...prev, subtitles: res.data.cues }))
+        setSttStatus(`Generated ${res.data.cues.length} cues (${res.data.engine})`)
+      } catch (e) {
+        setSttStatus(messageOf(e, 'Auto-subtitles failed'))
+      } finally {
+        setSttBusy(false)
+      }
+    },
+    [clipPath],
+  )
+
+  const handleSampleChromaKey = useCallback((): string | null => {
+    const v = videoRef.current
+    if (!v || !v.videoWidth || !v.videoHeight) return null
+    try {
+      const c = document.createElement('canvas')
+      c.width = 64
+      c.height = 36
+      const ctx = c.getContext('2d')
+      if (!ctx) return null
+      ctx.drawImage(v, 0, 0, c.width, c.height)
+      const data = ctx.getImageData(0, 0, c.width, c.height).data
+      // Prefer strongest green pixel (chroma screen), fallback to center pixel.
+      let bestScore = -1
+      let r = data[0], g = data[1], b = data[2]
+      for (let i = 0; i < data.length; i += 4) {
+        const score = data[i + 1] - Math.max(data[i], data[i + 2])
+        if (score > bestScore) {
+          bestScore = score
+          r = data[i]; g = data[i + 1]; b = data[i + 2]
+        }
+      }
+      const hex = '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')
+      return hex
+    } catch {
+      return null
+    }
+  }, [])
+
+  // Keyboard shortcuts for Copy/Paste/Duplicate, Zoom & Shortcuts modal.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      if (e.key === '?') {
+        e.preventDefault()
+        setShowShortcuts((v) => !v)
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        const target = items.find((it): it is Keep => it.kind === 'keep' && selected.includes(it.id))
+        if (target) setCopiedPiece({ ...target })
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        if (copiedPiece) {
+          e.preventDefault()
+          const copy: Keep = { id: nextId(), kind: 'keep', srcIn: copiedPiece.srcIn, srcOut: copiedPiece.srcOut }
+          commit({ items: [...items, copy], selected: [copy.id] })
+        }
+      } else if (e.key === '=' || e.key === '+') {
+        setTimelineZoom((z) => Math.min(16, +(z * 1.4).toFixed(2)))
+      } else if (e.key === '-') {
+        setTimelineZoom((z) => Math.max(1, +(z / 1.4).toFixed(2)))
+      } else if (e.key === '0') {
+        setTimelineZoom(1)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [items, selected, copiedPiece, commit, nextId])
 
   if (loading) {
     return (
@@ -792,11 +912,31 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
         {info && info.fileSize > 0 ? (
           <span className="shrink-0 text-xs text-ink-muted">· {formatBytes(info.fileSize)}</span>
         ) : null}
+        <span className="flex-1" />
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setShowShortcuts(true)}
+          title="Keyboard shortcuts (?)"
+        >
+          <Keyboard className="h-3.5 w-3.5" />
+          Shortcuts
+        </Button>
+        <Button
+          variant={showInspector ? 'secondary' : 'ghost'}
+          size="sm"
+          onClick={() => setShowInspector((v) => !v)}
+          title="Toggle Effects, Text, Subtitles & Color Inspector"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Effects
+        </Button>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-black/40">
-          <div className="relative">
+          <div className="relative overflow-hidden">
             {previewError ? (
               <div className="flex max-w-[26rem] flex-col items-center gap-1.5 p-6 text-center">
                 <p className="text-[13px] text-danger">Preview unavailable</p>
@@ -809,6 +949,7 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
               <VideoPreview
                 videoRef={videoRef}
                 src={clipUrl(info.previewPath)}
+                style={computePreviewVideoStyle(effects, currentSec)}
                 onTimeUpdate={onTimeUpdate}
                 onDurationChange={(d) => {
                   if (duration === 0 && d > 0) setDuration(d)
@@ -817,6 +958,21 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
                 onError={setPreviewError}
               />
             )}
+
+            {!previewError && !gapHere ? (
+              <EditorPreviewOverlay
+                effects={effects}
+                playheadSec={currentSec}
+                selectedTextId={selectedTextId}
+                onSelectText={setSelectedTextId}
+                onMoveText={(id, x, y) =>
+                  setEffects((prev) => ({
+                    ...prev,
+                    textOverlays: (prev.textOverlays ?? []).map((t) => (t.id === id ? { ...t, x, y } : t)),
+                  }))
+                }
+              />
+            ) : null}
 
             {/* Transport overlay: the video has no native controls, so playback needs
                 an explicit control or the element is effectively frozen. */}
@@ -881,6 +1037,40 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
             >
               Lift
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!!saving || selected.length === 0}
+              onClick={duplicateSelected}
+              title="Duplicate selected piece (Ctrl+C / Ctrl+V)"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Duplicate
+            </Button>
+            {gapCount > 0 ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!!saving}
+                onClick={removeAllGaps}
+                title="Close all gaps and snap pieces left"
+              >
+                Remove Gaps ({gapCount})
+              </Button>
+            ) : null}
+            <span className="mx-1 h-4 w-px bg-line/60" />
+            <Button variant="ghost" size="iconSm" onClick={() => setTimelineZoom((z) => Math.max(1, +(z / 1.5).toFixed(2)))} title="Zoom Out (-)">
+              <ZoomOut className="h-3.5 w-3.5" />
+            </Button>
+            <span className="tabular text-[11px] text-ink-muted">{timelineZoom.toFixed(1)}x</span>
+            <Button variant="ghost" size="iconSm" onClick={() => setTimelineZoom((z) => Math.min(16, +(z * 1.5).toFixed(2)))} title="Zoom In (+)">
+              <ZoomIn className="h-3.5 w-3.5" />
+            </Button>
+            {timelineZoom > 1 ? (
+              <Button variant="ghost" size="iconSm" onClick={() => setTimelineZoom(1)} title="Fit to Timeline (0)">
+                <Maximize2 className="h-3.5 w-3.5" />
+              </Button>
+            ) : null}
             <span className="mx-1 h-4 w-px bg-line/60" />
             <Button variant="ghost" size="sm" disabled={!!saving || history.past.length === 0} onClick={undo} title="Undo (Ctrl+Z)">
               Undo
@@ -925,21 +1115,32 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
             ) : null}
           </div>
 
-          <Timeline
-            duration={duration}
-            shape={shape}
-            currentSec={currentSec}
-            fps={fps}
-            selected={selected}
-            range={range}
-            snap={snap}
-            onSeek={seek}
-            onSelect={select}
-            onRange={pickRange}
-            onTrimStart={onTrimStart}
-            onTrim={onTrim}
-            onTrimEnd={onTrimEnd}
-          />
+          <div
+            className="overflow-x-auto"
+            onWheel={(e) => {
+              if (!e.ctrlKey && !e.metaKey) return
+              e.preventDefault()
+              setTimelineZoom((z) => (e.deltaY < 0 ? Math.min(16, +(z * 1.25).toFixed(2)) : Math.max(1, +(z / 1.25).toFixed(2))))
+            }}
+          >
+            <div style={{ width: `${Math.round(timelineZoom * 100)}%`, minWidth: '100%' }}>
+              <Timeline
+                duration={duration}
+                shape={shape}
+                currentSec={currentSec}
+                fps={fps}
+                selected={selected}
+                range={range}
+                snap={snap}
+                onSeek={seek}
+                onSelect={select}
+                onRange={pickRange}
+                onTrimStart={onTrimStart}
+                onTrim={onTrim}
+                onTrimEnd={onTrimEnd}
+              />
+            </div>
+          </div>
 
           {tracks.length > 0 ? (
             <>
@@ -997,6 +1198,29 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
           {saveError ? <p className="text-[11px] text-danger">{saveError}</p> : null}
         </div>
       </div>
+
+      {showInspector ? (
+        <aside className="w-[300px] shrink-0 overflow-hidden border-l border-line/60 bg-surface">
+          <EditorPanels
+            effects={effects}
+            onChange={setEffects}
+            playheadSec={currentSec}
+            durationSec={shape.duration || duration}
+            audioTracks={tracks}
+            selectedTextId={selectedTextId}
+            onSelectText={setSelectedTextId}
+            onSeek={seek}
+            subtitleBusy={sttBusy}
+            subtitleProgress={sttProgress}
+            subtitleStatus={sttStatus}
+            onAutoSubtitles={handleAutoSubtitles}
+            onSampleChromaKey={handleSampleChromaKey}
+          />
+        </aside>
+      ) : null}
+      </div>
+
+      <EditorShortcutsModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
       <footer className="flex shrink-0 items-center gap-2 border-t border-line/60 px-4 py-2.5">
         <p className="flex-1 text-xs text-ink-faint">

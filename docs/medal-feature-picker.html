@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Medal → Rewind Feature Picker</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+  }
+
+  /* Toolbar */
+  .toolbar {
+    background: var(--card, #18181b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: var(--radius, 8px);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .toolbar-top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .search-wrap {
+    flex: 1 1 200px;
+    position: relative;
+  }
+
+  .search-input {
+    width: 100%;
+    padding: 7px 10px 7px 30px;
+    border-radius: calc(var(--radius, 8px) - 2px);
+    border: 1px solid var(--border, #27272a);
+    background: var(--background, #09090b);
+    color: var(--foreground, #e5e7eb);
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+  }
+  .search-input:focus {
+    border-color: var(--ring, #6366f1);
+  }
+  .search-icon {
+    position: absolute;
+    left: 9px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted-foreground, #a1a1aa);
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: calc(var(--radius, 8px) - 2px);
+    border: 1px solid var(--border, #27272a);
+    background: var(--secondary, #27272a);
+    color: var(--secondary-foreground, #e5e7eb);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: opacity 0.12s ease, border-color 0.12s ease;
+    white-space: nowrap;
+  }
+  .btn:hover { opacity: 0.9; border-color: var(--ring, #6366f1); }
+  .btn-primary {
+    background: var(--primary, #6366f1);
+    color: var(--primary-foreground, #ffffff);
+    border-color: transparent;
+    font-weight: 600;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+  .btn-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--muted-foreground, #a1a1aa);
+  }
+  .btn-ghost:hover {
+    color: var(--foreground, #e5e7eb);
+  }
+
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .pill-label {
+    font-size: 11px;
+    color: var(--muted-foreground, #a1a1aa);
+    margin-right: 2px;
+  }
+
+  .pill {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border, #27272a);
+    background: transparent;
+    color: var(--muted-foreground, #a1a1aa);
+    font-size: 11.5px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .pill:hover {
+    color: var(--foreground, #e5e7eb);
+    border-color: var(--ring, #6366f1);
+  }
+  .pill.active {
+    background: var(--accent-surface, rgba(99, 102, 241, 0.16));
+    color: var(--accent, #818cf8);
+    border-color: var(--accent, #818cf8);
+    font-weight: 600;
+  }
+
+  .preset-btn {
+    padding: 3px 9px;
+    border-radius: calc(var(--radius, 8px) - 2px);
+    border: 1px dashed var(--border, #3f3f46);
+    background: transparent;
+    color: var(--foreground, #e5e7eb);
+    font-size: 11.5px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .preset-btn:hover {
+    border-style: solid;
+    border-color: var(--primary, #6366f1);
+  }
+
+  /* Rust Banner */
+  .rust-note {
+    background: var(--card, #18181b);
+    border: 1px solid var(--border, #27272a);
+    border-left: 3px solid var(--info, #38bdf8);
+    border-radius: var(--radius, 8px);
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--muted-foreground, #a1a1aa);
+  }
+  .rust-note strong {
+    color: var(--foreground, #e5e7eb);
+  }
+
+  /* Module Accordions */
+  .modules {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .module {
+    background: var(--card, #18181b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: var(--radius, 8px);
+    overflow: hidden;
+  }
+
+  .module-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 14px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .module-header:hover {
+    background: var(--muted, rgba(255,255,255,0.03));
+  }
+
+  .module-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .chevron {
+    width: 14px;
+    text-align: center;
+    color: var(--muted-foreground, #a1a1aa);
+    font-size: 10px;
+    transition: transform 0.14s ease;
+    flex-shrink: 0;
+  }
+  .module.open .chevron {
+    transform: rotate(90deg);
+  }
+
+  .module-title {
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--foreground, #e5e7eb);
+  }
+  .module-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #a1a1aa);
+    margin-top: 1px;
+  }
+
+  .module-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .count-badge {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--secondary, #27272a);
+    color: var(--muted-foreground, #a1a1aa);
+  }
+  .count-badge.has-picks {
+    background: var(--accent-surface, rgba(99, 102, 241, 0.2));
+    color: var(--accent, #818cf8);
+    font-weight: 600;
+  }
+
+  .module-body {
+    display: none;
+    border-top: 1px solid var(--border, #27272a);
+    padding: 10px 14px 14px;
+  }
+  .module.open .module-body {
+    display: block;
+  }
+
+  .subgroup {
+    margin-top: 10px;
+  }
+  .subgroup:first-child {
+    margin-top: 0;
+  }
+  .subgroup-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground, #a1a1aa);
+    margin: 0 0 6px 2px;
+  }
+
+  .item-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .item {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 7px 9px;
+    border-radius: calc(var(--radius, 8px) - 2px);
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .item:hover {
+    background: var(--muted, rgba(255,255,255,0.03));
+  }
+  .item.checked {
+    background: var(--accent-surface, rgba(99, 102, 241, 0.1));
+    border-color: var(--border, #3f3f46);
+  }
+
+  .item input[type="checkbox"] {
+    margin-top: 2px;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--primary, #6366f1);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .item-content {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .item-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .item-name {
+    font-weight: 500;
+    color: var(--foreground, #e5e7eb);
+  }
+
+  .item-desc {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #a1a1aa);
+    margin-top: 2px;
+  }
+
+  .tag {
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border, #27272a);
+    white-space: nowrap;
+  }
+  .tag-new { color: var(--info, #38bdf8); border-color: rgba(56, 189, 248, 0.35); }
+  .tag-partial { color: var(--warning, #fbbf24); border-color: rgba(251, 191, 36, 0.35); }
+  .tag-in { color: var(--success, #4ade80); border-color: rgba(74, 222, 128, 0.35); }
+  .tag-low { color: var(--success, #4ade80); }
+  .tag-med { color: var(--warning, #fbbf24); }
+  .tag-heavy { color: var(--destructive, #f87171); border-color: rgba(248, 113, 113, 0.35); }
+  .tag-cloud { color: var(--muted-foreground, #a1a1aa); }
+
+  /* Save Footer & Output Panel */
+  .save-panel {
+    background: var(--card, #18181b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: var(--radius, 8px);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .notes-input {
+    width: 100%;
+    min-height: 46px;
+    resize: vertical;
+    padding: 8px 10px;
+    border-radius: calc(var(--radius, 8px) - 2px);
+    border: 1px solid var(--border, #27272a);
+    background: var(--background, #09090b);
+    color: var(--foreground, #e5e7eb);
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .notes-input:focus { border-color: var(--ring, #6366f1); }
+
+  .save-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .summary-stats {
+    font-size: 12.5px;
+    color: var(--muted-foreground, #a1a1aa);
+  }
+  .summary-stats strong {
+    color: var(--foreground, #e5e7eb);
+  }
+
+  .save-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .output-box {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border, #27272a);
+  }
+  .output-box.visible { display: flex; }
+
+  .output-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .status-msg {
+    color: var(--success, #4ade80);
+    font-weight: 600;
+  }
+
+  .prompt-out {
+    width: 100%;
+    min-height: 140px;
+    padding: 10px;
+    border-radius: calc(var(--radius, 8px) - 2px);
+    border: 1px solid var(--border, #27272a);
+    background: var(--code-background, #09090b);
+    color: var(--foreground, #e5e7eb);
+    font-family: var(--font-mono, monospace);
+    font-size: 11.5px;
+    line-height: 1.45;
+    resize: vertical;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 20px;
+    color: var(--muted-foreground, #a1a1aa);
+    background: var(--card, #18181b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: var(--radius, 8px);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="rust-note">
+    <strong>Rust Rewrite Verdict (rust-anything):</strong> Don't rewrite the whole app in Rust — <code>obs64.exe</code> uses ~58% of RAM &amp; ~90% of buffering CPU. Instead, pick <strong>Section 13</strong> items (destroy hidden tray window = −100–200 MB RAM, optional <code>napi-rs</code> Win32 addon, or native Rust overlay).
+  </div>
+
+  <div class="toolbar">
+    <div class="toolbar-top">
+      <div class="search-wrap">
+        <span class="search-icon">⌕</span>
+        <input id="searchInput" class="search-input" type="text" placeholder="Search Medal features (e.g. subtitles, LUT, webcam, auto-clip, Discord)..." />
+      </div>
+      <button id="expandAllBtn" class="btn" type="button">Expand All</button>
+      <button id="collapseAllBtn" class="btn" type="button">Collapse All</button>
+    </div>
+
+    <div class="pill-row">
+      <span class="pill-label">Filter:</span>
+      <button class="pill active" data-filter="all" type="button">All</button>
+      <button class="pill" data-filter="new" type="button">New Only</button>
+      <button class="pill" data-filter="partial" type="button">Partial</button>
+      <button class="pill" data-filter="low" type="button">Low Resource</button>
+      <button class="pill" data-filter="nocloud" type="button">Local-First (Hide Cloud)</button>
+      <button class="pill" data-filter="selected" type="button">Selected Only</button>
+    </div>
+
+    <div class="pill-row">
+      <span class="pill-label">Presets:</span>
+      <button class="preset-btn" data-preset="lightweight" type="button">⚡ Lightweight Essentials</button>
+      <button class="preset-btn" data-preset="editor" type="button">🎬 Pro Video Editor</button>
+      <button class="preset-btn" data-preset="autoclip" type="button">🎮 Auto-Clip &amp; Per-Game</button>
+      <button class="preset-btn" data-preset="clear" type="button">✕ Clear All</button>
+    </div>
+  </div>
+
+  <div id="modulesContainer" class="modules"></div>
+
+  <div class="save-panel">
+    <textarea id="notesInput" class="notes-input" placeholder="Optional notes for implementation (e.g. 'Start with the editor features first, keep idle RAM under 250 MB')..."></textarea>
+    <div class="save-row">
+      <div id="summaryStats" class="summary-stats"><strong>0</strong> features selected</div>
+      <div class="save-actions">
+        <button id="downloadMdBtn" class="btn" type="button">Download .md</button>
+        <button id="saveBtn" class="btn btn-primary" type="button" disabled>Save Selection &amp; Copy Prompt</button>
+      </div>
+    </div>
+    <div id="outputBox" class="output-box">
+      <div class="output-header">
+        <span id="statusMsg" class="status-msg">✓ Selection saved &amp; copied! Paste into chat to start implementing.</span>
+        <button id="copyAgainBtn" class="btn" type="button">Copy Again</button>
+      </div>
+      <textarea id="promptOut" class="prompt-out" readonly></textarea>
+    </div>
+  </div>
+</div>
+
+<script>
+const MODULES = [
+  {
+    id: "editor",
+    title: "1. Video Editor",
+    sub: "Medal uses Rendley SDK (WebGL/WebCodecs/FFmpeg). Rewind has single-clip cut, multi-track volume & Discord compress.",
+    groups: [
+      {
+        name: "Timeline, Cutting & Multi-Clip",
+        items: [
+          { id: "ed-multilayer", name: "Multi-layer / multi-track timeline", desc: "Stack video, audio, image, text, shape, subtitle & adjustment layers with drag reorder", status: "new", cost: "med" },
+          { id: "ed-multiclip", name: "Multi-clip / Montage editing", desc: "Combine multiple clips from library or import external video/audio/image files onto one timeline", status: "new", cost: "med" },
+          { id: "ed-zoom", name: "Timeline zoom & fit-to-timeline", desc: "Zoom slider, Ctrl+Wheel, Fit-to-Zoom button, horizontal pan", status: "new", cost: "low" },
+          { id: "ed-snap-gap", name: "Magnetic snap-left & one-click Remove Gap", desc: "Snap clip/track elements left and close gaps with one click", status: "partial", cost: "low" },
+          { id: "ed-copypaste", name: "Copy / Paste / Duplicate clips on timeline", desc: "Ctrl+C / Ctrl+V and context menu duplicate", status: "new", cost: "low" },
+          { id: "ed-filmstrip", name: "Filmstrip video thumbnails on timeline", desc: "Live frame thumbnails rendered along each video clip bar", status: "new", cost: "med" },
+          { id: "ed-shortcuts", name: "In-editor keyboard shortcuts cheatsheet", desc: "Discoverable modal listing all timeline & editing shortcuts", status: "partial", cost: "low" },
+          { id: "ed-speed", name: "Speed / Slow-Mo control (0.25x–4x)", desc: "Quick presets (0.5x/1x/1.5x/2x), slider, and Preserve Pitch toggle", status: "new", cost: "med" },
+          { id: "ed-freeze", name: "Insert Freeze Frame", desc: "One-click 0.5s / 1s / 3s / 5s freeze-frame clip at playhead", status: "new", cost: "low" },
+          { id: "ed-drafts", name: "Projects / Drafts with autosave", desc: "Save unfinished edits locally as resumable project folders", status: "new", cost: "low" }
+        ]
+      },
+      {
+        name: "Text, Captions & Auto-Subtitles",
+        items: [
+          { id: "ed-text", name: "Text overlays & style presets", desc: "Title/Subtitle/Heading/Body + stylized presets (Meme, Pixel, Highlighter, etc.)", status: "new", cost: "low" },
+          { id: "ed-text-style", name: "Rich typography panel", desc: "Font, size, color, stroke, rounded background box, drop shadow, on-canvas word-wrap", status: "new", cost: "low" },
+          { id: "ed-lottie", name: "Animated / Lottie text titles", desc: "Pre-built animated title templates with editable text, fill & stroke", status: "new", cost: "med" },
+          { id: "ed-autosub", name: "Auto-Generate Subtitles (Local STT)", desc: "Select tracks to transcribe (e.g. Mic + Discord); sentence vs single-word (local whisper.cpp/Vosk on demand = 0 idle RAM)", status: "new", cost: "heavy" },
+          { id: "ed-mansub", name: "Manual subtitles, cue editor & .SRT import/export", desc: "Add/insert/merge/delete timestamped subtitle cues + import/export SRT", status: "new", cost: "low" },
+          { id: "ed-sub-anim", name: "Subtitle styling & active-word animations", desc: "Active-word vs sentence styles, Partial/Full mode, Pop / Rotate / Wiggle animations", status: "new", cost: "med" }
+        ]
+      },
+      {
+        name: "Audio Editing & Voiceover",
+        items: [
+          { id: "ed-detach-audio", name: "Split / Detach Multi-Track Audio to clips", desc: "Detach Game / Discord / Mic streams into independent movable/trimmable audio clips", status: "partial", cost: "low" },
+          { id: "ed-vol-boost", name: "Clip volume boost up to 400% & track 200%", desc: "Boost quiet voices/clips past Rewind's current 100% cap", status: "partial", cost: "low" },
+          { id: "ed-fade", name: "Audio Fade In / Fade Out (0–10s)", desc: "Smooth fade sliders with easing curves per clip", status: "new", cost: "low" },
+          { id: "ed-voiceover", name: "In-editor Voiceover recording", desc: "Pick mic, 3s countdown, live waveform, auto-mutes timeline while recording", status: "new", cost: "low" },
+          { id: "ed-sfx", name: "Local SFX / Soundboard / Music browser", desc: "Browse local SFX & music folders with preview and drag onto timeline", status: "new", cost: "low" }
+        ]
+      },
+      {
+        name: "Effects, Color Grading, Transitions & Elements",
+        items: [
+          { id: "ed-color", name: "Color Grading / Adjustments panel", desc: "Brightness, Contrast, Gamma, Hue, Saturation, Vibrance, RGB channels, Opacity", status: "new", cost: "med" },
+          { id: "ed-lut", name: "LUT Color Filters with intensity slider", desc: "One-click color look presets with 0–2x intensity slider", status: "new", cost: "med" },
+          { id: "ed-vfx", name: "Built-in Visual Effects & Adjustment Layers", desc: "Blur, pixelate, bloom, glow, CRT, old-film, RGB split, shockwave, noise, radial/zoom blur", status: "new", cost: "med" },
+          { id: "ed-chromakey", name: "Chroma Key / Green Screen", desc: "Auto-sample key color at playhead + spill suppression", status: "new", cost: "med" },
+          { id: "ed-transitions", name: "Clip Transitions", desc: "Drag-and-drop transitions between clips with In/Out duration sliders", status: "new", cost: "med" },
+          { id: "ed-anims", name: "Clip In / Out / Loop Animations", desc: "Slide, fade, zoom, bounce animations with duration & loop count", status: "new", cost: "med" },
+          { id: "ed-elements", name: "Shapes, Stickers, GIFs & Memes", desc: "Rectangle/Circle/Triangle shapes + local/GIF sticker overlays", status: "new", cost: "med" }
+        ]
+      },
+      {
+        name: "Framing, Aspect Ratio & Export",
+        items: [
+          { id: "ed-aspect", name: "Aspect Ratio / Canvas Presets", desc: "16:9, 9:16 (TikTok/Shorts/Reels), 1:1, 4:3, 16:10, 21:9 + custom canvas color", status: "new", cost: "low" },
+          { id: "ed-transform", name: "On-canvas Crop, Resize, Rotate & Snap Guides", desc: "Bounding box transform, alignment guides, Fit / Fill / Zoom to Fill", status: "new", cost: "med" },
+          { id: "ed-panzoom", name: "Pan & Zoom effect", desc: "Configurable min/max zoom, X/Y focus target, duration", status: "new", cost: "med" },
+          { id: "ed-keyframes", name: "Keyframes UI (position, scale, opacity, volume)", desc: "Simple keyframe animation controls on timeline", status: "new", cost: "med" },
+          { id: "ed-export", name: "Custom Export Settings Modal", desc: "Choose 720p–2160p, 30–144 FPS, bitrate, MP4/WebM, or Audio-Only WAV/AAC export", status: "partial", cost: "low" },
+          { id: "ed-frame-shot", name: "Save Frame as Screenshot from Editor", desc: "Export current playhead frame as PNG or JPEG directly to library", status: "new", cost: "low" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "capture",
+    title: "2. Quick Clip, Replay Buffer & Full Session",
+    sub: "Multi-length clip hotkeys, disk-spilled buffers, full-session auto-record, bookmarks & quality controls.",
+    groups: [
+      {
+        name: "Replay Buffer & Quality",
+        items: [
+          { id: "cap-multilen", name: "Multiple Clip-Length Hotkeys (15s–20m)", desc: "Bind separate hotkeys for different clip lengths (15s, 30s, 1m, 2m, 5m, custom)", status: "partial", cost: "low" },
+          { id: "cap-diskbuf", name: "Disk-Spilled vs. In-Memory Buffer option", desc: "Spill long replay buffers to disk to cap RAM instead of holding GBs in RAM", status: "new", cost: "low" },
+          { id: "cap-est", name: "Storage Size Estimator in Quality settings", desc: "Live MB/clip & GB/hour estimate + hours remaining on drive", status: "new", cost: "low" },
+          { id: "cap-customq", name: "Custom Bitrate / 144 FPS / 4K + Warnings", desc: "Explicit Mbps picker, 24–144 FPS, 360p–2160p with performance warnings", status: "partial", cost: "low" },
+          { id: "cap-gpu", name: "GPU Device Selector", desc: "Pick specific GPU on multi-GPU / iGPU+dGPU systems", status: "new", cost: "low" },
+          { id: "cap-vfr-ar", name: "VFR/CFR mode & Aspect Ratio scaling options", desc: "Game Aspect Ratio / Stretch 16:9 / Letterbox / Crop 16:9", status: "new", cost: "low" },
+          { id: "cap-cursor", name: "Show/Hide Mouse Cursor toggle", desc: "Toggle cursor visibility in captured footage", status: "new", cost: "low" },
+          { id: "cap-hdr", name: "HDR-to-SDR Compatibility toggle", desc: "Tone-map HDR gameplay cleanly to SDR", status: "new", cost: "low" },
+          { id: "cap-naming", name: "Custom File Naming Templates", desc: "Tokens like $game, $timestamp, $date, $time with filename validation", status: "new", cost: "low" }
+        ]
+      },
+      {
+        name: "Full Session Recording & Bookmarks",
+        items: [
+          { id: "cap-fullsess", name: "Auto-Record Full Game Session mode", desc: "Auto-record entire game sessions with rolling time cap (0.5h–24h) & auto-prune", status: "partial", cost: "low" },
+          { id: "cap-bookmarks", name: "In-Recording Bookmarks / Timeline Markers", desc: "Drop timestamped markers with a hotkey; filter, rename & jump in player/editor", status: "new", cost: "low" },
+          { id: "cap-autostart-scr", name: "Start Screen Recording on Startup + Game Auto-Switch", desc: "Capture desktop on launch, auto-switch to game on launch, switch back on exit", status: "partial", cost: "low" },
+          { id: "cap-stuck", name: "Continuous Stuck-Frame / Static-Frame Watchdog", desc: "Detect frozen capture hooks and auto-recover capture source", status: "partial", cost: "low" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "autoclip",
+    title: "3. Auto-Clipping (ICYMI) & Per-Game Settings",
+    sub: "Per-game auto-applied profiles, custom game picker UI, and game event auto-clipping.",
+    groups: [
+      {
+        name: "Per-Game Control & Detection",
+        items: [
+          { id: "ac-pergame", name: "Per-Game Custom Settings / Profiles", desc: "Override Recording Mode, Quality/FPS, Hotkeys, Audio Mix & Overlays per game", status: "partial", cost: "low" },
+          { id: "ac-addgame", name: "Add / Manage Custom Games UI", desc: "Pick any running process/window in UI to recognize or ignore (no manual JSON editing)", status: "partial", cost: "low" },
+          { id: "ac-switch", name: "Game Switch Hotkey (F10) & Passive Auto-Switch", desc: "Manually or automatically switch active capture between multiple open games", status: "new", cost: "low" }
+        ]
+      },
+      {
+        name: "Auto-Clip Event Engine & Integrations",
+        items: [
+          { id: "ac-core", name: "Auto-Clipping Engine (ICYMI) Core", desc: "Event-window grouping, cooldown, auto-bookmarking in sessions & event-based clip titles", status: "new", cost: "med" },
+          { id: "ac-valve", name: "CS2 & Dota 2 Integration (Valve GSI)", desc: "Zero-injection local HTTP Game State Integration for kills, multi-kills, aces, deaths", status: "new", cost: "low" },
+          { id: "ac-riot", name: "League of Legends & Valorant Integration", desc: "Local Riot Live Client Data API / log watchers for kills, multikills & wins", status: "new", cost: "low" },
+          { id: "ac-steam", name: "Steam Achievements Auto-Clip", desc: "Auto-clip when unlocking Steam achievements with per-game blacklist", status: "new", cost: "low" },
+          { id: "ac-logs", name: "Zero-Injection Log/Replay Watchers", desc: "Fortnite replays, Minecraft/Roblox logs, War Thunder, R6", status: "new", cost: "med" },
+          { id: "ac-plugins", name: "Mod/Plugin Hooks (Rocket League, REPO, Steam Timeline)", desc: "BakkesMod / BepInEx / Steam hooks (requires external mod loaders)", status: "new", cost: "heavy" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "voice",
+    title: "4. Voice Clipping (Offline Speech Triggers)",
+    sub: "Trigger clips hands-free with custom spoken phrases.",
+    groups: [
+      {
+        name: "Offline Voice Commands",
+        items: [
+          { id: "vc-vosk", name: "Offline Voice-Triggered Clipping", desc: "Custom phrases ('Rewind clip that') mapped to clip lengths + Voice Trigger Test widget (~250 MB RAM while enabled, 0 when off)", status: "new", cost: "heavy" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "audio",
+    title: "5. Audio Capture, Mixing & DSP",
+    sub: "OBS already ships RNNoise & Noise Gate filters — easy low-resource wins!",
+    groups: [
+      {
+        name: "Audio Routing & Mic DSP",
+        items: [
+          { id: "aud-split", name: "Specific Apps vs All PC Audio Toggle + 150% Gain", desc: "Dedicated Game + Discord + Mic + auto-discovered apps with 0–150% boost & multi-track toggle", status: "partial", cost: "low" },
+          { id: "aud-rnnoise", name: "AI Microphone Noise Suppression (RNNoise)", desc: "Real-time RNN denoising via built-in OBS filter", status: "new", cost: "low" },
+          { id: "aud-gate", name: "Microphone Noise Gate (-100 dB to -20 dB)", desc: "Configurable dB threshold slider via built-in OBS filter", status: "new", cost: "low" },
+          { id: "aud-ptt", name: "Push-to-Talk (PTT) Mic Recording", desc: "Record mic only while held (up to 4 keyboard/mouse/controller bindings)", status: "new", cost: "low" },
+          { id: "aud-mono", name: "Mono Microphone Input Toggle", desc: "Downmix single-channel XLR/interface mics to both ears", status: "new", cost: "low" },
+          { id: "aud-test", name: "Interactive Mic Test Widget (20s loopback)", desc: "Record & play back mic with live waveform and active gain/filters", status: "new", cost: "low" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "hotkeys",
+    title: "6. Hotkeys & Input Devices",
+    sub: "Expand beyond Rewind's 4 keyboard-only hotkeys.",
+    groups: [
+      {
+        name: "Expanded Input Bindings",
+        items: [
+          { id: "hk-mouse-pad", name: "Mouse Button & Controller/Gamepad Hotkeys", desc: "Bind side mouse buttons, wheel, or Xbox/PlayStation buttons to clip/bookmark/PTT", status: "new", cost: "low" },
+          { id: "hk-press-types", name: "Tap vs. Long-Press vs. Hold Hotkey Modes", desc: "Different actions on short tap vs long press; hold for PTT", status: "new", cost: "low" },
+          { id: "hk-multi", name: "Multiple Hotkeys per Action (up to 10 total)", desc: "Bind both keyboard & controller or multiple clip-length keys", status: "new", cost: "low" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "overlays",
+    title: "7. In-Game Overlay, Webcam & Input Overlays",
+    sub: "Native lightweight status HUD, webcam PiP, and keyboard/controller overlays.",
+    groups: [
+      {
+        name: "HUD & Video Overlays",
+        items: [
+          { id: "ov-native", name: "Native Lightweight In-Game Overlay Alerts", desc: "Corner status indicator & clip/bookmark toasts over borderless games (tiny native/Rust helper)", status: "partial", cost: "low" },
+          { id: "ov-webcam", name: "Webcam & Virtual Camera Overlay in Clips", desc: "Pick physical or OBS Virtual Camera, 4 corners, Small/Med/Large size + live preview", status: "new", cost: "med" },
+          { id: "ov-kbm", name: "Keyboard/Mouse & Controller Input Overlay", desc: "QWERTY/AZERTY/Arrows+Mouse or DualSense overlay in any corner of recorded clips", status: "new", cost: "med" },
+          { id: "ov-recap", name: "Post-Match Recap Overlay", desc: "End-of-match summary card showing session stats + captured clips", status: "new", cost: "med" },
+          { id: "ov-vr", name: "VR Capture & 3D Controller/Hand Overlay", desc: "OpenVR/OpenXR tracking + 3D replay viewer", status: "new", cost: "heavy" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "screenshots",
+    title: "8. Screenshots",
+    sub: "Rewind already beats Medal with a built-in crop/color editor; add clipboard copy & annotations.",
+    groups: [
+      {
+        name: "Screenshot Enhancements",
+        items: [
+          { id: "ss-clip", name: "One-Click Copy Screenshot Image to Clipboard", desc: "Copy PNG directly to clipboard from card or on capture", status: "new", cost: "low" },
+          { id: "ss-annotate", name: "Screenshot Annotations & Save Copy", desc: "Arrows, shapes, text, blur/redact box, and Save Copy", status: "partial", cost: "low" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "library",
+    title: "9. Library, Albums, Search, Storage & Imports",
+    sub: "Upgrade Rewind's compact rail with full library organization, search, theater player & auto-cleanup.",
+    groups: [
+      {
+        name: "Views, Timeline & Preview",
+        items: [
+          { id: "lib-views", name: "Full Library View + Collapsible Sidebar", desc: "All, Sessions, Screenshots, Drafts, Favorites, Games, Trash alongside compact deck", status: "partial", cost: "low" },
+          { id: "lib-datescrub", name: "Timeline Date Grouping & Right-Edge Date Scrubber", desc: "Today/Yesterday/Month headers with scrubbable date bar", status: "new", cost: "low" },
+          { id: "lib-games", name: "Games Library View", desc: "Browse clips grouped by game with clip count & storage used per game", status: "partial", cost: "low" },
+          { id: "lib-sessions", name: "Sessions View", desc: "Group clips & long recordings by play session with clip carousel", status: "new", cost: "low" },
+          { id: "lib-hover", name: "Hover-to-Play Video Preview on Cards", desc: "Muted looping preview on hover with mini scrub bar & mute toggle", status: "new", cost: "med" },
+          { id: "lib-theater", name: "In-App Theater Clip Player", desc: "Play clips without opening editor: 0.25x–2x speed, hold-click 2x FF, bookmark jumps, prev/next, fullscreen", status: "new", cost: "low" }
+        ]
+      },
+      {
+        name: "Search, Filters, Tags, Albums & Trash",
+        items: [
+          { id: "lib-search", name: "Instant Library Text Search", desc: "Debounced search by clip title, game, or tags", status: "new", cost: "low" },
+          { id: "lib-filters", name: "Multi-Filter Bar & Sort Options", desc: "Filter by Game, Type, Favorites, Tags, Imports; sort by Newest/Oldest/Size/Duration", status: "new", cost: "low" },
+          { id: "lib-fav-tags", name: "Favorites (Star) & Custom Hashtags", desc: "Star clips to protect from auto-cleanup + inline custom #tags", status: "new", cost: "low" },
+          { id: "lib-bulk", name: "Multi-Select & Bulk Actions Toolbar", desc: "Ctrl+A / Shift-range → Bulk Delete, Add to Album, Tag, Open in Editor/Montage", status: "new", cost: "low" },
+          { id: "lib-albums", name: "Local Albums / Collections", desc: "Named albums, set cover, open whole album as montage in editor", status: "new", cost: "low" },
+          { id: "lib-trash", name: "Trash / Recently Deleted (30-Day Soft Delete)", desc: "Move to Trash, Restore, Empty Trash, favorite-aware delete prompt", status: "new", cost: "low" }
+        ]
+      },
+      {
+        name: "Storage Quotas & External Importer",
+        items: [
+          { id: "lib-quota", name: "Storage Quota & Auto-Cleanup", desc: "Cap storage (25–500 GB / custom), pick eligible types, never delete Favorites", status: "new", cost: "low" },
+          { id: "lib-storage-ui", name: "Visual Storage Breakdown & Free Up Space Modal", desc: "Bar chart by category + drill-downs + purge temp/unsaved editor files", status: "partial", cost: "low" },
+          { id: "lib-migrate", name: "Capture Folder Migration with Progress", desc: "Safely move existing clips when changing folder (blocks OneDrive/drive roots)", status: "new", cost: "low" },
+          { id: "lib-import", name: "External Clip Importer (ShadowPlay / Xbox / Discord / Steam / Local)", desc: "Drag-drop local files + auto-detect & import folders from other recorders", status: "new", cost: "low" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "system",
+    title: "10. Sound Alerts, Notifications & System",
+    sub: "Per-event audio alerts, OS tweaks, GPU scheduling priority & searchable settings.",
+    groups: [
+      {
+        name: "Alerts & System Tweaks",
+        items: [
+          { id: "sys-sounds", name: "Customizable Sound Alerts & Volume Overdrive", desc: "Per-event toggles, built-in sound pack + custom .wav/.mp3 picker + 0–150% volume + Test", status: "partial", cost: "low" },
+          { id: "sys-win", name: "Windows OS Tweaks", desc: "Toggle Game Mode, HAGS shortcut, Run as Admin option, Quit-on-Close, Auto-Focus on clip", status: "new", cost: "low" },
+          { id: "sys-gpuprio", name: "GPU & Process Priority Controls", desc: "Boost encoder GPU/CPU scheduling priority under heavy game load", status: "new", cost: "low" },
+          { id: "sys-search", name: "Searchable Settings Layout", desc: "Instant Search Settings bar across all settings categories", status: "new", cost: "low" },
+          { id: "sys-sqlite", name: "SQLite Local Metadata Store", desc: "Upgrade JSON metadata to SQLite WAL DB for fast search/tags/albums at scale", status: "new", cost: "low" },
+          { id: "sys-channels", name: "Release Channel Picker & Repair Mode", desc: "Stable / Beta selector + one-click Repair / Reset Settings", status: "new", cost: "low" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "streaming",
+    title: "11. Live Streaming",
+    sub: "One-hotkey RTMP streaming built on OBS's existing output engine.",
+    groups: [
+      {
+        name: "RTMP Streaming",
+        items: [
+          { id: "str-rtmp", name: "One-Hotkey Live Streaming (Twitch / YouTube / Restream / Custom RTMP)", desc: "Go live with one hotkey at fixed/configurable quality", status: "new", cost: "med" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "sharing",
+    title: "12. Sharing, Integrations & Social",
+    sub: "Local-friendly integrations separated from cloud-only Medal social modules.",
+    groups: [
+      {
+        name: "Local-Friendly Integrations",
+        items: [
+          { id: "sh-rpc", name: "Discord Rich Presence (RPC)", desc: "Show 'Clipping <Game>' / 'Recording <Game>' in Discord via local IPC", status: "new", cost: "low" },
+          { id: "sh-webhook", name: "Quick Discord Webhook Share", desc: "Send compressed clips directly to a chosen Discord channel webhook URL", status: "partial", cost: "low" },
+          { id: "sh-dragout", name: "Drag-Out Clip File from Library Card", desc: "Drag any clip card directly into Discord, Explorer, or another editor", status: "partial", cost: "low" }
+        ]
+      },
+      {
+        name: "Cloud / Platform-Only Medal Modules (Requires Backend)",
+        items: [
+          { id: "sh-cloud", name: "Cloud Upload, Hosting & Expiring Share Links", desc: "Auto-upload on game exit, shareable web links, QR Send-to-Phone", status: "new", cost: "cloud" },
+          { id: "sh-social", name: "Social Feed, Profiles, Chat/DMs, Stories & Recap", desc: "Full social network layer (requires Medal-style cloud backend)", status: "new", cost: "cloud" }
+        ]
+      }
+    ]
+  },
+  {
+    id: "rust-perf",
+    title: "13. Low-Resource & Rust Optimization Picks",
+    sub: "High-ROI resource improvements identified from our rust-anything & perf audit.",
+    groups: [
+      {
+        name: "Memory, CPU & Native Consolidation",
+        items: [
+          { id: "perf-destroy-win", name: "Option A1: Destroy/Lazy-Create Hidden BrowserWindow in Tray", desc: "Reclaims ~100–200 MB idle RAM & ~1–2% CPU when closed to tray; 0 capture risk", status: "new", cost: "low" },
+          { id: "perf-obs-sleep", name: "Option A2: Auto-Sleep OBS When Paused for N Minutes", desc: "Eliminates the 3.9–17.6% single-core OBS idle frame-loop floor when not gaming", status: "new", cost: "low" },
+          { id: "perf-napi-rust", name: "Option B: Single napi-rs Rust Win32 Addon", desc: "Replaces koffi, get-windows, native-sound-mixer & uiohook-napi with one event-driven Rust crate", status: "new", cost: "low" }
+        ]
+      }
+    ]
+  }
+];
+
+const PRESETS = {
+  lightweight: [
+    "perf-destroy-win", "perf-obs-sleep", "cap-diskbuf", "cap-multilen", "cap-bookmarks", "cap-est",
+    "ac-pergame", "ac-addgame", "aud-rnnoise", "aud-gate", "aud-ptt", "aud-test",
+    "hk-mouse-pad", "ss-clip", "lib-search", "lib-filters", "lib-fav-tags", "lib-theater",
+    "lib-quota", "lib-trash", "sys-sounds", "sys-search", "sh-rpc", "sh-dragout",
+    "ed-zoom", "ed-vol-boost", "ed-fade", "ed-aspect", "ed-export", "ed-frame-shot"
+  ],
+  editor: [
+    "ed-multilayer", "ed-multiclip", "ed-zoom", "ed-snap-gap", "ed-copypaste", "ed-filmstrip",
+    "ed-speed", "ed-freeze", "ed-drafts", "ed-text", "ed-text-style", "ed-autosub", "ed-mansub",
+    "ed-sub-anim", "ed-detach-audio", "ed-vol-boost", "ed-fade", "ed-voiceover", "ed-sfx",
+    "ed-color", "ed-lut", "ed-vfx", "ed-chromakey", "ed-transitions", "ed-anims", "ed-elements",
+    "ed-aspect", "ed-transform", "ed-panzoom", "ed-export", "ed-frame-shot"
+  ],
+  autoclip: [
+    "ac-pergame", "ac-addgame", "ac-switch", "ac-core", "ac-valve", "ac-riot", "ac-steam",
+    "cap-fullsess", "cap-bookmarks", "ov-native", "sys-sounds"
+  ]
+};
+
+const STORAGE_KEY = "rewind-medal-feature-picker-v1";
+let selected = new Set();
+let openModules = new Set(MODULES.filter(m => m.openByDefault).map(m => m.id));
+let activeFilter = "all";
+let searchQuery = "";
+
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+  if (Array.isArray(saved)) saved.forEach(id => selected.add(id));
+} catch (_) {}
+
+function persist() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...selected])); } catch (_) {}
+}
+
+function itemMatches(item) {
+  if (activeFilter === "new" && item.status !== "new") return false;
+  if (activeFilter === "partial" && item.status !== "partial") return false;
+  if (activeFilter === "low" && item.cost !== "low") return false;
+  if (activeFilter === "nocloud" && item.cost === "cloud") return false;
+  if (activeFilter === "selected" && !selected.has(item.id)) return false;
+  if (searchQuery) {
+    const q = searchQuery.toLowerCase();
+    if (!item.name.toLowerCase().includes(q) && !item.desc.toLowerCase().includes(q)) return false;
+  }
+  return true;
+}
+
+function badgeHtml(status, cost) {
+  const sMap = { new: ['tag-new', 'New'], partial: ['tag-partial', 'Partial'], in: ['tag-in', 'In Rewind'] };
+  const cMap = { low: ['tag-low', '⚡ Low'], med: ['tag-med', '⚖️ Med'], heavy: ['tag-heavy', '🔥 Heavy'], cloud: ['tag-cloud', '☁️ Cloud'] };
+  const [sc, sl] = sMap[status] || ['', status];
+  const [cc, cl] = cMap[cost] || ['', cost];
+  return `<span class="tag ${sc}">${sl}</span><span class="tag ${cc}">${cl}</span>`;
+}
+
+function render() {
+  const container = document.getElementById("modulesContainer");
+  container.innerHTML = "";
+  let visibleCount = 0;
+
+  for (const mod of MODULES) {
+    const filteredGroups = mod.groups
+      .map(g => ({ name: g.name, items: g.items.filter(itemMatches) }))
+      .filter(g => g.items.length > 0);
+
+    if (filteredGroups.length === 0) continue;
+    visibleCount++;
+
+    const allItems = mod.groups.flatMap(g => g.items);
+    const modSelectedCount = allItems.filter(i => selected.has(i.id)).length;
+    const isOpen = openModules.has(mod.id) || searchQuery.length > 0 || activeFilter === "selected";
+
+    const modEl = document.createElement("div");
+    modEl.className = "module" + (isOpen ? " open" : "");
+
+    const header = document.createElement("div");
+    header.className = "module-header";
+    header.innerHTML = `
+      <div class="module-left">
+        <span class="chevron">▶</span>
+        <div>
+          <div class="module-title">${mod.title}</div>
+          <div class="module-sub">${mod.sub}</div>
+        </div>
+      </div>
+      <div class="module-right">
+        <span class="count-badge ${modSelectedCount > 0 ? 'has-picks' : ''}">${modSelectedCount}/${allItems.length}</span>
+        <button class="btn btn-ghost select-mod-btn" type="button">${modSelectedCount === allItems.length ? 'Clear' : 'All'}</button>
+      </div>
+    `;
+
+    header.addEventListener("click", (e) => {
+      if (e.target.closest(".select-mod-btn")) return;
+      if (openModules.has(mod.id)) openModules.delete(mod.id);
+      else openModules.add(mod.id);
+      render();
+    });
+
+    header.querySelector(".select-mod-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const targetItems = filteredGroups.flatMap(g => g.items);
+      const allChecked = targetItems.every(i => selected.has(i.id));
+      targetItems.forEach(i => allChecked ? selected.delete(i.id) : selected.add(i.id));
+      persist();
+      render();
+    });
+
+    const body = document.createElement("div");
+    body.className = "module-body";
+
+    for (const grp of filteredGroups) {
+      const grpEl = document.createElement("div");
+      grpEl.className = "subgroup";
+      grpEl.innerHTML = `<div class="subgroup-title">${grp.name}</div>`;
+      const listEl = document.createElement("div");
+      listEl.className = "item-list";
+
+      for (const item of grp.items) {
+        const checked = selected.has(item.id);
+        const label = document.createElement("label");
+        label.className = "item" + (checked ? " checked" : "");
+        label.innerHTML = `
+          <input type="checkbox" ${checked ? "checked" : ""} />
+          <div class="item-content">
+            <div class="item-top">
+              <span class="item-name">${item.name}</span>
+              ${badgeHtml(item.status, item.cost)}
+            </div>
+            <div class="item-desc">${item.desc}</div>
+          </div>
+        `;
+        label.querySelector("input").addEventListener("change", (ev) => {
+          if (ev.target.checked) selected.add(item.id);
+          else selected.delete(item.id);
+          persist();
+          render();
+        });
+        listEl.appendChild(label);
+      }
+      grpEl.appendChild(listEl);
+      body.appendChild(grpEl);
+    }
+
+    modEl.appendChild(header);
+    modEl.appendChild(body);
+    container.appendChild(modEl);
+  }
+
+  if (visibleCount === 0) {
+    container.innerHTML = `<div class="empty-state">No features match the current filter/search.</div>`;
+  }
+
+  updateSummary();
+}
+
+function updateSummary() {
+  const allItems = MODULES.flatMap(m => m.groups.flatMap(g => g.items));
+  const picked = allItems.filter(i => selected.has(i.id));
+  const low = picked.filter(i => i.cost === "low").length;
+  const med = picked.filter(i => i.cost === "med").length;
+  const heavy = picked.filter(i => i.cost === "heavy" || i.cost === "cloud").length;
+
+  const statsEl = document.getElementById("summaryStats");
+  if (picked.length === 0) {
+    statsEl.innerHTML = `<strong>0</strong> features selected`;
+  } else {
+    statsEl.innerHTML = `<strong>${picked.length}</strong> selected · ⚡ ${low} low · ⚖️ ${med} med${heavy ? ` · 🔥/☁️ ${heavy} heavy/cloud` : ''}`;
+  }
+  document.getElementById("saveBtn").disabled = picked.length === 0;
+}
+
+function buildPrompt() {
+  const lines = [
+    "Please implement the following selected Medal features into Rewind (keeping resource usage as low as possible, adapted to Rewind's local-first architecture):",
+    ""
+  ];
+  for (const mod of MODULES) {
+    const modItems = mod.groups.flatMap(g => g.items).filter(i => selected.has(i.id));
+    if (modItems.length === 0) continue;
+    lines.push(`### ${mod.title}`);
+    for (const item of modItems) {
+      lines.push(`- [x] **${item.name}** — ${item.desc}`);
+    }
+    lines.push("");
+  }
+  const notes = document.getElementById("notesInput").value.trim();
+  if (notes) {
+    lines.push("### Additional Notes");
+    lines.push(notes);
+  }
+  return lines.join("\n").trim();
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.getElementById("promptOut");
+    ta.focus();
+    ta.select();
+    return document.execCommand("copy");
+  } catch (_) {
+    return false;
+  }
+}
+
+document.getElementById("searchInput").addEventListener("input", (e) => {
+  searchQuery = e.target.value.trim();
+  render();
+});
+
+document.getElementById("expandAllBtn").addEventListener("click", () => {
+  MODULES.forEach(m => openModules.add(m.id));
+  render();
+});
+
+document.getElementById("collapseAllBtn").addEventListener("click", () => {
+  openModules.clear();
+  render();
+});
+
+document.querySelectorAll(".pill").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    activeFilter = btn.dataset.filter;
+    render();
+  });
+});
+
+document.querySelectorAll(".preset-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const p = btn.dataset.preset;
+    if (p === "clear") {
+      selected.clear();
+    } else if (PRESETS[p]) {
+      PRESETS[p].forEach(id => selected.add(id));
+    }
+    persist();
+    render();
+  });
+});
+
+document.getElementById("saveBtn").addEventListener("click", async () => {
+  const prompt = buildPrompt();
+  const outBox = document.getElementById("outputBox");
+  const outTa = document.getElementById("promptOut");
+  const status = document.getElementById("statusMsg");
+  outTa.value = prompt;
+  outBox.classList.add("visible");
+  const copied = await copyText(prompt);
+  status.textContent = copied
+    ? "✓ Saved & copied to clipboard! Paste into chat and press Enter to start implementing."
+    : "✓ Saved below! Select & copy the text, then paste into chat to start implementing.";
+});
+
+document.getElementById("copyAgainBtn").addEventListener("click", async () => {
+  const copied = await copyText(document.getElementById("promptOut").value);
+  document.getElementById("statusMsg").textContent = copied
+    ? "✓ Copied to clipboard! Paste into chat to start implementing."
+    : "Select the text below and press Ctrl+C.";
+});
+
+document.getElementById("downloadMdBtn").addEventListener("click", () => {
+  const prompt = buildPrompt();
+  const blob = new Blob([prompt], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "rewind-selected-features.md";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+render();
+</script>
+</body>
+</html>

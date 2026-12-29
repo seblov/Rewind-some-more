@@ -27,6 +27,12 @@ import {
   OBS_STATUS_MESSAGES,
 } from './ipc.js'
 import { getClipMeta, setClipMeta, deleteClipMeta } from './clip-meta.js'
+import { dbClose } from './metadata-db.js'
+import { recordLiveBookmark, consumeBookmarksForRecording } from './bookmarks.js'
+import { RiotAutoClipper } from './riot-autoclip.js'
+import { VoiceClipManager } from './voice-clip.js'
+import { DiscordRpcClient } from './discord-rpc.js'
+import { configureNativeOverlay, shutdownNativeOverlay, updateNativeOverlayStatus } from './native-overlay.js'
 import { openEditorWindow, currentEditorClip, closeEditorWindow, cleanupEditor, saveClip } from './editor.js'
 import { getSetting, setSetting } from './store.js'
 import { captureActiveProfileValues, getProfiles, planProfileChange } from './profiles.js'
@@ -202,6 +208,105 @@ let reinitMutex = new Mutex()
 let pendingProfile: number | null = null
 let profileSwitchRunning = false
 let wedgeRecoveryInFlight = false
+let riotAutoClipper: RiotAutoClipper | null = null
+let voiceClipManager: VoiceClipManager | null = null
+let discordRpc: DiscordRpcClient | null = null
+let statusOverlayTimer: ReturnType<typeof setInterval> | null = null
+
+function addBookmarkFromHotkey(): void {
+  const bm = recordLiveBookmark('Bookmark', 'manual')
+  showNotification('saved', bm.label, hotkeyTitle('bookmark', 'Bookmark added'))
+  const win = getMainWindow()
+  if (win && !win.isDestroyed()) win.webContents.send('bookmark-added', bm)
+}
+
+function setPttActive(active: boolean): void {
+  try {
+    if (!obsCore?.isInitialized?.()) return
+    // Unmute mic while PTT held; mute on release (only if PTT hotkey is bound).
+    if (!getSetting('pttHotkey')) return
+    setSetting('micMuted', !active)
+    ;(obsCore as any).applyChannelMute?.('microphone')
+  } catch (e) {
+    log.warn('PTT toggle failed:', e)
+  }
+}
+
+function startBackgroundIntegrations(): void {
+  configureNativeOverlay({
+    enabled: getSetting('nativeOverlayEnabled'),
+    corner: getSetting('nativeOverlayCorner'),
+    showStatus: getSetting('nativeOverlayShowStatus'),
+  })
+
+  if (!riotAutoClipper) {
+    riotAutoClipper = new RiotAutoClipper({
+      getConfig: () => getSetting('riotAutoClip'),
+      getActiveGame: () => capture?.getCurrentSourceName?.() ?? null,
+      onTrigger: (ev) => {
+        log.info(`Riot auto-clip triggered: ${ev.game} - ${ev.label}`)
+        if (replay?.isRecordingContinuously?.()) {
+          const bm = recordLiveBookmark(`${ev.game}: ${ev.label}`, 'auto')
+          showNotification('saved', bm.label, `Auto-Bookmark (${ev.game})`)
+          return
+        }
+        if (replay?.isReplayBufferActive?.()) {
+          void saveQuickClipAndNotify(services, getSetting('quickClipSeconds') || 30).then((saved) => {
+            if (saved) setClipMeta(saved, { gameEvent: ev.label })
+          }).catch((e) => log.warn('Riot auto-clip save failed:', e))
+        }
+      },
+    })
+    riotAutoClipper.start()
+  }
+
+  if (!voiceClipManager) {
+    voiceClipManager = new VoiceClipManager({
+      onTrigger: (phrase) => {
+        log.info(`Voice trigger fired: "${phrase.phrase}" -> ${phrase.action}`)
+        if (phrase.action === 'bookmark') {
+          addBookmarkFromHotkey()
+        } else if (phrase.action === 'save-replay') {
+          void saveFromHotkey()
+        } else {
+          void saveQuickClipFromHotkey()
+        }
+      },
+      onTestDetected: (phrase) => {
+        const win = getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send('voice-test-detected', { phrase })
+      },
+    })
+    voiceClipManager.configure(getSetting('voiceClippingEnabled'), getSetting('voiceTriggerPhrases'))
+  }
+
+  if (!discordRpc) {
+    discordRpc = new DiscordRpcClient()
+    discordRpc.setEnabled(getSetting('discordRpcEnabled'))
+  }
+
+  if (!statusOverlayTimer) {
+    statusOverlayTimer = setInterval(() => {
+      const buffering = !!replay?.isReplayBufferActive?.()
+      const recording = !!replay?.isRecordingContinuously?.()
+      const gameName = capture?.getCurrentSourceName?.() ?? null
+      discordRpc?.updateActivity({ gameName, recording, buffering })
+
+      if (getSetting('nativeOverlayEnabled') && getSetting('nativeOverlayShowStatus')) {
+        if (recording) {
+          const sec = Math.floor((replay?.continuousElapsedMs?.() ?? 0) / 1000)
+          const mm = String(Math.floor(sec / 60)).padStart(2, '0')
+          const ss = String(sec % 60).padStart(2, '0')
+          updateNativeOverlayStatus(`REC ${mm}:${ss}`, true, true)
+        } else if (buffering) {
+          updateNativeOverlayStatus('REWIND READY', false, true)
+        } else {
+          updateNativeOverlayStatus('', false, false)
+        }
+      }
+    }, 3000)
+  }
+}
 
 const pipelineActive = (): boolean => !!(obsCore?.isInitialized() && replay?.isReplayBufferActive())
 
@@ -282,12 +387,20 @@ async function initPipeline(): Promise<void> {
   // the user's frame rate, quality and buffer length with the defaults.
   captureActiveProfileValues()
 
-  installDefaultHotkeys({
-    'save-replay': () => void saveFromHotkey(),
-    'save-quick-clip': () => void saveQuickClipFromHotkey(),
-    screenshot: () => void saveScreenshotFromHotkey(),
-    'toggle-record': () => void toggleRecordingFromHotkey(),
-  })
+  installDefaultHotkeys(
+    {
+      'save-replay': () => void saveFromHotkey(),
+      'save-quick-clip': () => void saveQuickClipFromHotkey(),
+      screenshot: () => void saveScreenshotFromHotkey(),
+      'toggle-record': () => void toggleRecordingFromHotkey(),
+      bookmark: () => addBookmarkFromHotkey(),
+      ptt: () => setPttActive(true),
+    },
+    {
+      ptt: () => setPttActive(false),
+    },
+  )
+  startBackgroundIntegrations()
 
   try {
     // Once at startup, before anything reads the library. Safe to repeat: the
@@ -712,12 +825,16 @@ async function stopRecordingAndRegister(): Promise<string> {
   const file = await replay.stopContinuousRecording()
   const sourceName = capture.getCurrentSourceName()
   const cm = require('./clip-manager.js')
+  const recEnd = Date.now()
+  const recStart = recEnd - (replay.continuousElapsedMs?.() ?? 0)
   const moved = cm.registerFinishedRecording(
     file,
     sourceName,
     obsCore.getConfig().outputPath,
     obsCore.audioTrackLabels(),
   )
+  const recBookmarks = consumeBookmarksForRecording(recStart, recEnd)
+  if (recBookmarks.length) setClipMeta(moved, { bookmarks: recBookmarks })
   services.getMainWindow()?.webContents.send('clip-saved', { clipPath: moved })
 
   void cm
@@ -877,6 +994,17 @@ const services = {
    * `toggleReplayForUser`, and so never touched `finishedOnTeardown`.
    */
   registerFinishedFromBufferStop,
+  addBookmarkHotkey: () => addBookmarkFromHotkey(),
+  setPttActive: (active: boolean) => setPttActive(active),
+  onRiotAutoClipChanged: (cfg: import('@shared/types.js').RiotAutoClipConfig) => riotAutoClipper?.updateConfig(cfg),
+  onVoiceClippingChanged: (enabled: boolean, phrases: import('@shared/types.js').VoiceTriggerPhrase[]) =>
+    voiceClipManager?.configure(enabled, phrases),
+  getVoiceState: () => voiceClipManager?.getState() ?? { running: false, engine: 'unavailable' },
+  startVoiceTest: async () => {
+    await voiceClipManager?.startTest(getSetting('voiceTriggerPhrases'), 10_000)
+  },
+  stopVoiceTest: () => voiceClipManager?.stopTest(),
+  onDiscordSettingsChanged: (rpcEnabled: boolean) => discordRpc?.setEnabled(rpcEnabled),
   applyProfile: switchToProfile,
   getProfiles,
   reinitPipeline,
@@ -1995,6 +2123,12 @@ async function runSelfTest(): Promise<void> {
   // A suspended process that never tears down leaves the capture device locked.
   process.on('exit', () => {
     lifecycle.value = true
+    if (statusOverlayTimer) clearInterval(statusOverlayTimer)
+    riotAutoClipper?.stop()
+    voiceClipManager?.stop()
+    discordRpc?.shutdown()
+    shutdownNativeOverlay()
+    dbClose()
     invalidateDeviceCache()
     void startCapture
     void stopCapture

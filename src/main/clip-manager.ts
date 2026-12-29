@@ -4,7 +4,7 @@ import { scope } from './logger.js'
 import { isInside, isReservedDeviceName, nonEmptyString } from './util.js'
 import { probeClip, probeDuration, type ClipProbe } from './ffmpeg.js'
 import { clipMeta, getSetting, setSetting, type ClipMeta } from './store.js'
-import { getClipMeta, setClipMeta } from './clip-meta.js'
+import { getAllClipMeta, getClipMeta, setClipMeta, deleteClipMeta, type RichClipMeta } from './clip-meta.js'
 import {
   DISPLAY_CAPTURE_FOLDER,
   GAME_CAPTURE_FOLDER,
@@ -431,32 +431,19 @@ function shouldInclude(fullPath: string, fileName: string, metaKeys: Set<string>
  * `...\Captures\Rewind\...`. That mismatch is how 82 clips lost their source and
  * audio tracks once; every read of the map goes through here for that reason.
  */
-function findMetaKey(meta: Record<string, ClipMeta>, file: string): string | undefined {
+function findMetaKey(meta: Record<string, RichClipMeta>, file: string): string | undefined {
   if (file in meta) return file
   const lower = file.toLowerCase()
   return Object.keys(meta).find((key) => key.toLowerCase() === lower)
 }
 
-/**
- * Builds the clip library by walking the output tree.
- *
- * Metadata is layered over filesystem facts: filename timestamp first, then the
- * persisted clip-meta record, then a probe when duration is missing or the file
- * changed since it was last measured.
- */
 export async function scanClips(outputRoot: string): Promise<ClipInfo[]> {
   if (!fs.existsSync(outputRoot)) return []
   repairTrailingDotFolders(outputRoot)
 
-  const meta = clipMeta.get('clips') ?? {}
+  const meta = getAllClipMeta()
 
-  // Windows paths are case-insensitive and this store is written with whatever
-  // spelling the configured root had at the time it was written. A case-sensitive
-  // lookup therefore misses records purely because the root was re-spelled -- which
-  // is exactly how 82 clips lost their recorded source and audio tracks once.
-  // Both the record lookup and the "is this file ours" test go through a lowercased
-  // index rather than comparing paths directly.
-  const metaByLower = new Map<string, ClipMeta>()
+  const metaByLower = new Map<string, RichClipMeta>()
   for (const [key, record] of Object.entries(meta)) metaByLower.set(key.toLowerCase(), record)
   const metaKeys = new Set(metaByLower.keys())
 
@@ -523,6 +510,12 @@ export async function scanClips(outputRoot: string): Promise<ClipInfo[]> {
       sourceName: item.sourceName ?? record?.source ?? null,
       localExists: true,
       audioTracks: record?.audioTracks ?? ['Mix'],
+      favorite: record?.favorite ?? false,
+      tags: record?.tags ?? [],
+      bookmarks: record?.bookmarks ?? [],
+      trashedAt: record?.trashedAt ?? null,
+      gameEvent: record?.gameEvent ?? null,
+      isRecording: item.filename.startsWith(RECORDING_PREFIX),
     })
   }
 
@@ -545,31 +538,23 @@ export async function scanClips(outputRoot: string): Promise<ClipInfo[]> {
           sourceName: item.sourceName ?? record?.source ?? null,
           localExists: true,
           audioTracks: record?.audioTracks ?? ['Mix'],
+          favorite: record?.favorite ?? false,
+          tags: record?.tags ?? [],
+          bookmarks: record?.bookmarks ?? [],
+          trashedAt: record?.trashedAt ?? null,
+          gameEvent: record?.gameEvent ?? null,
+          isRecording: item.filename.startsWith(RECORDING_PREFIX),
         })
       }),
     )
   }
 
   if (Object.keys(metaUpdates).length > 0) {
-    /*
-     * Merged per path against a fresh read, not the scan's own snapshot.
-     *
-     * This scan reads the store once, up front, and probing takes seconds. A clip
-     * saved in that window was stamped with fields this snapshot never saw —
-     * `source` and `audioTracks` above all — and writing either the whole map or the
-     * per-clip record wholesale threw them away. That cost every clip its recorded
-     * track layout about a second after it was written.
-     */
-    const current = clipMeta.get('clips') ?? {}
-    const merged: Record<string, ClipMeta> = { ...current }
+    const current = getAllClipMeta()
     for (const [p, rec] of Object.entries(metaUpdates)) {
-      // A clip deleted while this scan was still walking appears in the snapshot but
-      // nowhere else. Writing it back would resurrect a record for a file that is
-      // gone, so check the disk before trusting the snapshot about a new key.
       if (!(p in current) && !fs.existsSync(p)) continue
-      merged[p] = { ...current[p], ...rec }
+      setClipMeta(p, rec)
     }
-    clipMeta.set('clips', merged)
   }
 
   return out.sort((a, b) => b.recordedAt - a.recordedAt)
@@ -668,12 +653,11 @@ export function renameClip(file: string, rawName: string, carryThumbnail: (from:
   // An entry is always written for the target, even when the source had none: the
   // scanner only adopts non-`Replay` filenames it has metadata for, so a renamed
   // clip without a record would silently vanish from the list.
-  const meta = clipMeta.get('clips') ?? {}
+  const meta = getAllClipMeta()
   const key = findMetaKey(meta, file)
   const carried = (key ? meta[key] : undefined) ?? { recordedAt: statMtimeMs(file) }
-  const next = { ...meta, [target]: carried }
-  delete next[key ?? file]
-  clipMeta.set('clips', next)
+  setClipMeta(target, carried)
+  if (key && key.toLowerCase() !== target.toLowerCase()) deleteClipMeta(key)
   try {
     carryThumbnail(file, target)
   } catch (e) {
@@ -700,12 +684,7 @@ export function deleteClip(file: string, scope: DeleteScope, onThumbnailDeleted:
   }
 
   try {
-    const meta = clipMeta.get('clips') ?? {}
-    const key = findMetaKey(meta, file)
-    if (key) {
-      delete meta[key]
-      clipMeta.set('clips', meta)
-    }
+    deleteClipMeta(file)
   } catch (e) {
     log.warn(`Deleted ${path.basename(file)} but failed to drop its metadata:`, e)
   }

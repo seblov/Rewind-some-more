@@ -118,6 +118,11 @@ export class ReplayBuffer {
   private streamingService: any = null
   private videoEncoder: any = null
   private streamingVideoEncoder: any = null
+  /** Disk-spilled replay ring state when `bufferStorageMode === 'disk'`. */
+  private diskRingDir: string | null = null
+  private diskRingTimer: ReturnType<typeof setInterval> | null = null
+  private diskRingSegments: Segment[] = []
+  private diskRingFlushing = false
 
   private segments: Segment[] = []
   private segmentTimer: NodeJS.Timeout | null = null
@@ -406,7 +411,11 @@ export class ReplayBuffer {
       // returns only `duration`, `usesStream` and `streaming` -- so there is no byte
       // ceiling to set here and the buffer grows with duration times whatever the
       // encoder actually emits.
-      this.replayBuffer.duration = config.bufferDuration
+      const diskSpill = getSetting('bufferStorageMode') === 'disk' && config.bufferDuration > 20
+      this.replayBuffer.duration = diskSpill ? 20 : config.bufferDuration
+      if (diskSpill) {
+        log.info(`Disk-spilled replay buffer active: capping OBS RAM window to 20s for ${config.bufferDuration}s target`)
+      }
       this.replayBuffer.path = config.outputPath
       this.replayBuffer.format = 'mp4'
       this.replayBuffer.fileFormat = OBS_FILE_FORMAT
@@ -522,6 +531,7 @@ export class ReplayBuffer {
       this.userPaused = false
       if (!this.usingSoftwareEncoder) this.hardwareFailures = 0
       this.startResourceSampling()
+      this.startDiskRingIfEnabled()
     } catch (e) {
       log.error('Failed to start replay buffer:', e)
       if (!this.usingSoftwareEncoder && retry) {
@@ -640,6 +650,7 @@ export class ReplayBuffer {
   }
 
   private async destroyRunningChain(): Promise<void> {
+    this.stopDiskRing()
     /*
      * Continuous recording did not stop when the buffer stopped. `destroyRunningChain`
      * set `active = false` and left `recordingActive` true, so after the user stopped
@@ -968,11 +979,58 @@ export class ReplayBuffer {
    * unsaved (and triggering wedge recovery, since that is what a timeout looks
    * like) when it was written all along.
    */
-  async saveReplayBuffer(sourceType: CaptureMode = 'display'): Promise<string> {
-    if (!this.obsCore.isInitialized()) throw new Error('OBS not initialized')
-    if (!this.active || !this.replayBuffer) throw new Error('Replay buffer is not running')
-    if (this.saveInFlight) return this.saveInFlight
+  private isDiskSpillActive(): boolean {
+    return getSetting('bufferStorageMode') === 'disk' && this.obsCore.getConfig().bufferDuration > 20
+  }
 
+  private startDiskRingIfEnabled(): void {
+    this.stopDiskRing()
+    if (!this.isDiskSpillActive()) return
+    this.diskRingDir = path.join(os.tmpdir(), 'rewind-disk-buffer', `ring-${Date.now()}`)
+    fs.mkdirSync(this.diskRingDir, { recursive: true })
+    this.diskRingSegments = []
+    const intervalMs = 16_000
+    this.diskRingTimer = setInterval(() => {
+      void this.captureDiskRingSegment()
+    }, intervalMs)
+    log.info(`Started disk-spilled replay ring in ${this.diskRingDir}`)
+  }
+
+  private stopDiskRing(): void {
+    if (this.diskRingTimer) {
+      clearInterval(this.diskRingTimer)
+      this.diskRingTimer = null
+    }
+    this.diskRingSegments = []
+    this.diskRingFlushing = false
+    if (this.diskRingDir) {
+      try { fs.rmSync(this.diskRingDir, { recursive: true, force: true }) } catch { /* noop */ }
+      this.diskRingDir = null
+    }
+  }
+
+  private async captureDiskRingSegment(): Promise<void> {
+    if (!this.active || !this.replayBuffer || this.recordingActive || this.saveInFlight || this.diskRingFlushing || !this.diskRingDir) return
+    this.diskRingFlushing = true
+    try {
+      const saved = await this.flushRawReplay()
+      if (!saved || !fs.existsSync(saved) || !this.diskRingDir) return
+      const dest = path.join(this.diskRingDir, `ring-${Date.now()}${path.extname(saved) || '.mp4'}`)
+      try { fs.renameSync(saved, dest) } catch { fs.copyFileSync(saved, dest); try { fs.unlinkSync(saved) } catch { /* noop */ } }
+      this.diskRingSegments.push({ file: dest, savedAt: Date.now() })
+      const maxSegs = Math.max(2, Math.ceil(this.obsCore.getConfig().bufferDuration / 16) + 1)
+      while (this.diskRingSegments.length > maxSegs) {
+        const old = this.diskRingSegments.shift()
+        if (old) { try { fs.unlinkSync(old.file) } catch { /* noop */ } }
+      }
+    } catch (e) {
+      log.warn('Disk ring segment flush failed:', e)
+    } finally {
+      this.diskRingFlushing = false
+    }
+  }
+
+  private async flushRawReplay(): Promise<string> {
     const d = deferred<string>(TIMING.SAVE, 'Timeout waiting for replay buffer save')
     this.pendingSave = d
     try {
@@ -981,8 +1039,44 @@ export class ReplayBuffer {
       this.pendingSave = null
       throw e instanceof Error ? e : new Error(String(e))
     }
+    return d.promise
+  }
 
-    const flight = d.promise.finally(() => {
+  async saveReplayBuffer(sourceType: CaptureMode = 'display'): Promise<string> {
+    if (!this.obsCore.isInitialized()) throw new Error('OBS not initialized')
+    if (!this.active || !this.replayBuffer) throw new Error('Replay buffer is not running')
+    if (this.saveInFlight) return this.saveInFlight
+
+    const run = async (): Promise<string> => {
+      const latest = await this.flushRawReplay()
+      if (!this.isDiskSpillActive() || !this.diskRingSegments.length || !latest || !fs.existsSync(latest)) {
+        return latest
+      }
+      // Stitch disk ring segments + latest flush into the final replay file.
+      const now = Date.now()
+      const allSegs: Segment[] = [...this.diskRingSegments, { file: latest, savedAt: now }]
+      const outPath = latest.replace(/(\.[^.]+)$/, '-ring$1')
+      const startedAt = Math.max(this.diskRingSegments[0].savedAt - 16_000, now - this.obsCore.getConfig().bufferDuration * 1000)
+      try {
+        await stitchSegments({
+          segments: allSegs,
+          startedAt,
+          stoppedAt: now,
+          windowSeconds: 16,
+          outputPath: outPath,
+          scratchDir: this.diskRingDir!,
+        })
+        try { fs.unlinkSync(latest) } catch { /* noop */ }
+        fs.renameSync(outPath, latest)
+        return latest
+      } catch (e) {
+        log.warn('Disk-spilled ring stitch failed, falling back to latest 20s clip:', e)
+        try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath) } catch { /* noop */ }
+        return latest
+      }
+    }
+
+    const flight = run().finally(() => {
       this.saveInFlight = null
     })
     this.saveInFlight = flight

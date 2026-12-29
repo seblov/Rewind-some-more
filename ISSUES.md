@@ -500,6 +500,16 @@ Not bugs, but they accumulate and are easy to forget.
 
 ---
 
+## Decide — Rust & Low-Resource Roadmap (2.0.0)
+
+Evaluated with `rust-anything` + `docs/perf-testing.md` (see `docs/medal-re-and-rust-report.md`):
+
+- **Option A — Destroy hidden `BrowserWindow` in tray + optional OBS auto-sleep** (`Decide`): Reclaims ~100–200 MB idle RAM on Electron with zero capture risk; optional auto-sleep removes the 3.9–17.6% `obs64.exe` paused frame-loop floor.
+- **Option B — Single event-driven `napi-rs` Rust Win32 crate** (`Decide`): Consolidates `koffi`, `get-windows`, `native-sound-mixer`, and `uiohook-napi` into one Rust addon, removing 3s/2s polling timers and Electron rebuild friction.
+- **Option C — Tauri v2 + Rust backend (drop Electron)** (`Decide`): Cuts installed size from ~371 MB to ~160–170 MB, but requires solving `@streamlabs/obs-studio-node` (`libobs` FFI or custom Rust capture), porting 151 IPC handlers, and verifying Linux WebKitGTK video/WebAudio parity.
+
+---
+
 ## Verified fixed
 
 Kept so the same thing is not investigated twice.

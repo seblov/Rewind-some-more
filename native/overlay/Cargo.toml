@@ -1,0 +1,15 @@
+[package]
+name = "rewind-overlay"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Win32 overlay helper for Rewind"
+license = "GPL-2.0-or-later"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

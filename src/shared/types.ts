@@ -8,11 +8,47 @@
  */
 
 import type { Item } from './cut.js'
+import type { EditorEffectsPayload } from './editor-effects.js'
 
 export type CaptureMode = 'display' | 'window' | 'game'
 
-/** Bindable actions the global keyboard hook can trigger. */
-export type HotkeyAction = 'save-replay' | 'save-quick-clip' | 'screenshot' | 'toggle-record'
+/** Bindable actions the global input hook can trigger. */
+export type HotkeyAction = 'save-replay' | 'save-quick-clip' | 'screenshot' | 'toggle-record' | 'bookmark' | 'ptt'
+
+export type HotkeyPressMode = 'tap' | 'long-press' | 'hold'
+
+export type BufferStorageMode = 'memory' | 'disk'
+
+export type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+
+export interface ClipBookmark {
+  id: string
+  timeSec: number
+  label: string
+  createdAt: number
+  source: 'manual' | 'auto'
+}
+
+export interface RiotAutoClipConfig {
+  enabled: boolean
+  lolEnabled: boolean
+  valorantEnabled: boolean
+  events: {
+    kill: boolean
+    multikill: boolean
+    ace: boolean
+    firstBlood: boolean
+    win: boolean
+  }
+  cooldownSec: number
+}
+
+export interface VoiceTriggerPhrase {
+  id: string
+  phrase: string
+  action: 'save-replay' | 'save-quick-clip' | 'bookmark'
+  seconds?: number
+}
 
 export type EncoderVendor = 'auto' | 'nvenc' | 'amf' | 'qsv' | 'x264'
 
@@ -63,7 +99,20 @@ export interface PersistedSettings {
    */
   quickClipSeconds: number
   toggleRecordHotkey: string
+  bookmarkHotkey: string
+  pttHotkey: string
+  hotkeyPressModes: Partial<Record<HotkeyAction, HotkeyPressMode>>
+  longPressMs: number
   bufferDuration: number
+  bufferStorageMode: BufferStorageMode
+  riotAutoClip: RiotAutoClipConfig
+  voiceClippingEnabled: boolean
+  voiceTriggerPhrases: VoiceTriggerPhrase[]
+  nativeOverlayEnabled: boolean
+  nativeOverlayCorner: OverlayCorner
+  nativeOverlayShowStatus: boolean
+  discordRpcEnabled: boolean
+  discordWebhookUrl: string
   outputPath: string
   screenshotPath: string
   notificationsEnabled: boolean
@@ -177,6 +226,12 @@ export interface ClipInfo {
   sourceName?: string | null
   localExists: boolean
   audioTracks: string[]
+  favorite?: boolean
+  tags?: string[]
+  bookmarks?: ClipBookmark[]
+  trashedAt?: number | null
+  gameEvent?: string | null
+  isRecording?: boolean
 }
 
 export interface ScreenshotInfo {
@@ -203,6 +258,12 @@ export interface StorageUsage {
   /** Editor exports: `Rewind\Compressed`. */
   compressedBytes: number
   compressedFiles: number
+  /** Soft-deleted clips in Trash. */
+  trashBytes?: number
+  trashFiles?: number
+  /** Temporary previews & cached thumbnails. */
+  tempBytes?: number
+  tempFiles?: number
   /** Free and total bytes on the volume holding the clips. 0 when it can't be read. */
   freeBytes: number
   totalBytes: number
@@ -234,6 +295,8 @@ export interface SaveClipArgs {
   trackVolumes?: { stream: number; volume: number }[]
   /** Name the saved file should take, without extension. Omitted keeps the source's name. */
   name?: string
+  /** Optional rich editor effects (text, subtitles, detached audio, color, LUT, VFX, chroma key, pan/zoom). */
+  effects?: EditorEffectsPayload
 }
 
 export interface SaveClipResult {

@@ -6,6 +6,8 @@ import { scope } from './logger.js'
 import { ffmpegTo, probeClip, resolveFfmpeg } from './ffmpeg.js'
 import { detectGpuEncoder, videoArgs, MIN_VIDEO_KBPS } from './export.js'
 import { layout, type CutRange, type Item } from '@shared/cut.js'
+import { hasActiveEditorEffects, type EditorEffectsPayload } from '@shared/editor-effects.js'
+import { applyEditorEffects } from './cut-effects.js'
 
 const log = scope('Cut')
 
@@ -70,6 +72,8 @@ export interface WriteSequenceRequest {
    */
   out: string
   volumes?: StreamVolume[]
+  /** Optional rich editor effects (text, subtitles, detached audio, color, LUT, VFX, chroma key, pan/zoom). */
+  effects?: EditorEffectsPayload
   /** Fraction of the write that is done, 0..99, for a bar the user is watching. */
   onProgress?: (percent: number) => void
 }
@@ -591,6 +595,7 @@ export async function writeSequence(req: WriteSequenceRequest): Promise<WriteSeq
 
   const volumes = req.volumes ?? []
   const audioChanged = volumes.some((v) => v.volume !== 1)
+  const hasEffects = hasActiveEditorEffects(req.effects)
   const probeInfo: ProbeAudioInfo = {
     streamCount: info.audioStreams,
     split: info.audioStreams > 1,
@@ -607,6 +612,7 @@ export async function writeSequence(req: WriteSequenceRequest): Promise<WriteSeq
   const wholeClip =
     !gaps &&
     !audioChanged &&
+    !hasEffects &&
     path.extname(req.out).toLowerCase() === path.extname(req.clipPath).toLowerCase() &&
     kept[0].startSec <= 0.001 &&
     kept.every((seg, i) => i === 0 || Math.abs(seg.startSec - kept[i - 1].endSec) <= 0.001) &&
@@ -705,6 +711,29 @@ export async function writeSequence(req: WriteSequenceRequest): Promise<WriteSeq
       encoder = await detectGpuEncoder()
       log.info('The stream copy did not line up at a seam; re-encoding the cut instead')
       await write(true, encoder)
+    }
+
+    if (hasEffects && req.effects) {
+      const fxStage = `${req.out}.fx-in${path.extname(req.out) || '.mp4'}`
+      fs.renameSync(req.out, fxStage)
+      try {
+        await applyEditorEffects({
+          inputPath: fxStage,
+          outPath: req.out,
+          width: info.width,
+          height: info.height,
+          fps: info.fps,
+          durationSec: shape.duration,
+          bitrateKbps: kbps,
+          audioStreams: info.audioStreams,
+          effects: req.effects,
+          muxTail,
+          onProgress: req.onProgress,
+        })
+        reencoded = true
+      } finally {
+        try { fs.unlinkSync(fxStage) } catch { /* noop */ }
+      }
     }
 
     const result = await probeClip(req.out)

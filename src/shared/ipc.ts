@@ -158,7 +158,49 @@ export const IPC = {
   editorCancel: 'editor-cancel',
   editorExport: 'editor-export',
   editorExportCancel: 'editor-export-cancel',
+  editorAutoSubtitles: 'editor-auto-subtitles',
   copyClip: 'copy-clip',
+
+  // bookmarks
+  addBookmark: 'add-bookmark',
+  getClipBookmarks: 'get-clip-bookmarks',
+  setClipBookmarks: 'set-clip-bookmarks',
+
+  // library organization (favorites, tags, trash, cleanup)
+  setClipFavorite: 'set-clip-favorite',
+  setClipTags: 'set-clip-tags',
+  trashClip: 'trash-clip',
+  restoreClip: 'restore-clip',
+  emptyTrash: 'empty-trash',
+  purgeTempFiles: 'purge-temp-files',
+
+  // buffer storage mode
+  getBufferStorageMode: 'get-buffer-storage-mode',
+  setBufferStorageMode: 'set-buffer-storage-mode',
+
+  // hotkey press modes
+  getHotkeyPressModes: 'get-hotkey-press-modes',
+  setHotkeyPressMode: 'set-hotkey-press-mode',
+
+  // Riot auto-clip (LoL & Valorant)
+  getRiotAutoClip: 'get-riot-auto-clip',
+  setRiotAutoClip: 'set-riot-auto-clip',
+
+  // Offline voice clipping
+  getVoiceClipping: 'get-voice-clipping',
+  setVoiceClipping: 'set-voice-clipping',
+  startVoiceTest: 'start-voice-test',
+  stopVoiceTest: 'stop-voice-test',
+
+  // Native overlay
+  getNativeOverlay: 'get-native-overlay',
+  setNativeOverlay: 'set-native-overlay',
+  testNativeOverlay: 'test-native-overlay',
+
+  // Discord RPC & Webhook
+  getDiscordSettings: 'get-discord-settings',
+  setDiscordSettings: 'set-discord-settings',
+  shareClipToDiscordWebhook: 'share-clip-to-discord-webhook',
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]
@@ -176,4 +218,7 @@ export const EVENT_CHANNELS = [
   'update-state',
   'profiles-changed',
   'window-state',
+  'bookmark-added',
+  'voice-test-detected',
+  'stt-progress',
 ] as const
