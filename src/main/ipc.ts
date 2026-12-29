@@ -1626,8 +1626,13 @@ export function registerIpc(s: Services): void {
   })
 
   // -------------------------------------------------------------------------
-  // Local STT Auto-Subtitles
+  // Local STT Auto-Subtitles (NVIDIA Parakeet TDT 0.6B v3 via sherpa-onnx)
   // -------------------------------------------------------------------------
+
+  handle(IPC.sttGetStatus, () => {
+    const { getSttStatus } = require('./stt.js') as typeof import('./stt.js')
+    return ok(getSttStatus())
+  })
 
   handle(IPC.editorAutoSubtitles, async (req: unknown) => {
     if (!req || typeof req !== 'object') return fail('Invalid subtitle request')

@@ -159,6 +159,7 @@ export const IPC = {
   editorExport: 'editor-export',
   editorExportCancel: 'editor-export-cancel',
   editorAutoSubtitles: 'editor-auto-subtitles',
+  sttGetStatus: 'stt-get-status',
   copyClip: 'copy-clip',
 
   // bookmarks

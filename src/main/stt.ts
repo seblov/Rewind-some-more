@@ -1,29 +1,43 @@
 /**
  * Local on-demand speech-to-text for auto subtitles.
  *
- * Pipeline:
- *  1. ffmpeg extracts and mixes the selected audio tracks into a temporary
- *     16 kHz mono 16-bit PCM WAV in the OS temp folder.
- *  2. whisper.cpp is used when a `whisper-cli.exe` / `whisper.exe` / `main.exe`
- *     binary and a GGML `.bin` model are present in `<userData>/whisper` (or on
- *     PATH).
- *  3. On Windows without whisper.cpp, the built-in offline
- *     `System.Speech.Recognition.SpeechRecognitionEngine` fallback is used via
- *     PowerShell with `DictationGrammar`.
- *  4. The temporary WAV (and any temporary output files) are always deleted in
- *     `finally`, and no model is kept resident between requests.
+ * Engine priority:
+ *  1. NVIDIA Parakeet TDT 0.6B v3 (int8) via `sherpa-onnx-offline` — fast CPU
+ *     inference, 25 European languages (including English), native token-level
+ *     timestamps, zero idle RAM (spawned per request, unloaded immediately).
+ *     Runtime (~31 MB) and model (~466 MB) are downloaded once on first use
+ *     into `<userData>/stt/`.
+ *  2. `whisper.cpp` if `whisper-cli` + a GGML `.bin` model are placed in
+ *     `<userData>/whisper/` (or `REWIND_STT_ENGINE=whisper`).
+ *
+ * Temporary WAVs and chunk files are always deleted in `finally`.
  */
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { app } from 'electron'
 import { parseSrt, type SubtitleCue, type SubtitleWord } from '@shared/editor-effects.js'
 import { resolveFfmpeg } from './ffmpeg.js'
 import { scope } from './logger.js'
 
 const log = scope('STT')
+
+const SHERPA_VERSION = 'v2.0.4'
+const PARAKEET_MODEL_ID = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
+
+const SHERPA_BIN_URLS: Partial<Record<NodeJS.Platform, string>> = {
+  win32: `https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_VERSION}/sherpa-onnx-${SHERPA_VERSION}-win-x64-shared-MT-Release-no-tts.tar.bz2`,
+  linux: `https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_VERSION}/sherpa-onnx-${SHERPA_VERSION}-linux-x64-shared-no-tts.tar.bz2`,
+}
+
+const PARAKEET_MODEL_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${PARAKEET_MODEL_ID}.tar.bz2`
+
+const CHUNK_THRESHOLD_SEC = 90
+const CHUNK_LENGTH_SEC = 60
 
 export interface GenerateSubtitlesOptions {
   clipPath: string
@@ -35,6 +49,14 @@ export interface GenerateSubtitlesOptions {
 export interface GenerateSubtitlesResult {
   cues: SubtitleCue[]
   engine: string
+}
+
+export interface SttStatus {
+  engine: 'parakeet-tdt-0.6b-v3' | 'whisper.cpp'
+  label: string
+  installed: boolean
+  downloadSizeMb: number
+  supported: boolean
 }
 
 interface ProcessResult {
@@ -49,11 +71,13 @@ interface WordSpan {
   endSec: number
 }
 
-interface SapiPhrase {
-  text: string
-  audioPosition: number | null
-  audioDuration: number | null
-  words: string[]
+interface ParakeetFiles {
+  binary: string
+  libDir: string | null
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
 }
 
 function round3(value: number): number {
@@ -76,11 +100,29 @@ function isFile(file: string): boolean {
   }
 }
 
-function runProcess(binary: string, args: string[], timeoutMs: number): Promise<ProcessResult> {
+function sttRootDir(): string {
+  if (process.env.REWIND_STT_DIR) return process.env.REWIND_STT_DIR
+  try {
+    return path.join(app.getPath('userData'), 'stt')
+  } catch {
+    return path.join(os.tmpdir(), 'rewind-stt')
+  }
+}
+
+function runProcess(
+  binary: string,
+  args: string[],
+  timeoutMs: number,
+  opts?: { cwd?: string; env?: NodeJS.ProcessEnv },
+): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(binary, args, { windowsHide: true })
+      child = spawn(binary, args, {
+        windowsHide: true,
+        cwd: opts?.cwd,
+        env: opts?.env ?? process.env,
+      })
     } catch (e) {
       reject(e)
       return
@@ -131,8 +173,29 @@ function runProcess(binary: string, args: string[], timeoutMs: number): Promise<
   })
 }
 
+function findFileRecursive(dir: string, targetName: string, maxDepth = 4): string | null {
+  if (maxDepth < 0 || !fs.existsSync(dir)) return null
+  const lower = targetName.toLowerCase()
+  let entries: fs.Dirent[] = []
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isFile() && entry.name.toLowerCase() === lower) return full
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const found = findFileRecursive(path.join(dir, entry.name), targetName, maxDepth - 1)
+    if (found) return found
+  }
+  return null
+}
+
 // ---------------------------------------------------------------------------
-// 1. Audio extraction
+// 1. Audio extraction & optional chunking
 // ---------------------------------------------------------------------------
 
 async function extractAudio(
@@ -140,8 +203,8 @@ async function extractAudio(
   trackStreams: number[],
   wavPath: string,
   emit: (pct: number, stage: string) => void,
-): Promise<void> {
-  emit(5, 'Extracting audio')
+): Promise<number> {
+  emit(5, 'Extracting audio…')
 
   const selected = Array.from(
     new Set(
@@ -200,183 +263,418 @@ async function extractAudio(
   }
   if (size <= 44) throw new Error('No audio could be extracted from this clip')
 
-  emit(35, 'Audio prepared')
+  const durationSec = Math.max(0.1, (size - 44) / (16000 * 2))
+  return durationSec
+}
+
+async function splitWavIntoChunks(
+  wavPath: string,
+  chunkDir: string,
+): Promise<Array<{ file: string; offsetSec: number; durationSec: number }>> {
+  fs.mkdirSync(chunkDir, { recursive: true })
+  const pattern = path.join(chunkDir, 'chunk-%03d.wav')
+  const res = await runProcess(
+    resolveFfmpeg(),
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      wavPath,
+      '-f',
+      'segment',
+      '-segment_time',
+      String(CHUNK_LENGTH_SEC),
+      '-c',
+      'copy',
+      pattern,
+    ],
+    5 * 60 * 1000,
+  )
+  if (res.code !== 0) {
+    throw new Error(`Failed to split audio chunks: ${res.stderr.trim() || `exit ${res.code}`}`)
+  }
+  const files = fs
+    .readdirSync(chunkDir)
+    .filter((f) => f.endsWith('.wav'))
+    .sort()
+    .map((f) => path.join(chunkDir, f))
+
+  let offset = 0
+  return files.map((file) => {
+    const size = fs.statSync(file).size
+    const durationSec = Math.max(0.1, (size - 44) / (16000 * 2))
+    const entry = { file, offsetSec: offset, durationSec }
+    offset += durationSec
+    return entry
+  })
 }
 
 // ---------------------------------------------------------------------------
-// 2. whisper.cpp
+// 2. NVIDIA Parakeet TDT 0.6B v3 via sherpa-onnx
 // ---------------------------------------------------------------------------
 
-function whisperDir(): string {
+function parakeetRuntimeDir(): string {
+  return path.join(sttRootDir(), 'bin', `sherpa-onnx-${SHERPA_VERSION}`)
+}
+
+function parakeetModelDir(): string {
+  return path.join(sttRootDir(), 'models', PARAKEET_MODEL_ID)
+}
+
+function findParakeetFiles(): ParakeetFiles | null {
+  const exeName = process.platform === 'win32' ? 'sherpa-onnx-offline.exe' : 'sherpa-onnx-offline'
+  const binary =
+    (process.env.REWIND_SHERPA_BIN && isFile(process.env.REWIND_SHERPA_BIN) ? process.env.REWIND_SHERPA_BIN : null) ??
+    findFileRecursive(parakeetRuntimeDir(), exeName, 3)
+  if (!binary) return null
+
+  const modelDir = parakeetModelDir()
+  const encoder = findFileRecursive(modelDir, 'encoder.int8.onnx', 2) ?? findFileRecursive(modelDir, 'encoder.onnx', 2)
+  const decoder = findFileRecursive(modelDir, 'decoder.int8.onnx', 2) ?? findFileRecursive(modelDir, 'decoder.onnx', 2)
+  const joiner = findFileRecursive(modelDir, 'joiner.int8.onnx', 2) ?? findFileRecursive(modelDir, 'joiner.onnx', 2)
+  const tokens = findFileRecursive(modelDir, 'tokens.txt', 2)
+  if (!encoder || !decoder || !joiner || !tokens) return null
+
+  const parentDir = path.dirname(path.dirname(binary))
+  const candidateLib = path.join(parentDir, 'lib')
+  const libDir = fs.existsSync(candidateLib) ? candidateLib : null
+
+  return { binary, libDir, encoder, decoder, joiner, tokens }
+}
+
+async function downloadFileWithProgress(
+  url: string,
+  destPath: string,
+  onBytes: (downloaded: number, total: number) => void,
+): Promise<void> {
+  const partPath = `${destPath}.part`
+  fs.mkdirSync(path.dirname(destPath), { recursive: true })
   try {
-    return path.join(app.getPath('userData'), 'whisper')
+    fs.rmSync(partPath, { force: true })
   } catch {
-    return path.join(process.cwd(), 'whisper')
+    /* ignore */
+  }
+
+  const res = await fetch(url, {
+    redirect: 'follow',
+    headers: { 'User-Agent': 'Rewind-Desktop/2.0' },
+  })
+  if (!res.ok || !res.body) {
+    throw new Error(`Download failed (${res.status} ${res.statusText}) for ${path.basename(url)}`)
+  }
+
+  const total = Number(res.headers.get('content-length') || 0)
+  let downloaded = 0
+  let lastEmit = 0
+
+  const reader = res.body.getReader()
+  const stream = new Readable({
+    async read() {
+      try {
+        const { done, value } = await reader.read()
+        if (done) {
+          onBytes(downloaded, total)
+          this.push(null)
+          return
+        }
+        downloaded += value.byteLength
+        const now = Date.now()
+        if (now - lastEmit >= 180) {
+          lastEmit = now
+          onBytes(downloaded, total)
+        }
+        this.push(Buffer.from(value))
+      } catch (err) {
+        this.destroy(err as Error)
+      }
+    },
+  })
+
+  try {
+    await pipeline(stream, fs.createWriteStream(partPath))
+    fs.renameSync(partPath, destPath)
+  } catch (err) {
+    try {
+      fs.rmSync(partPath, { force: true })
+    } catch {
+      /* ignore */
+    }
+    throw err
   }
 }
 
-function whisperBinaryNames(): string[] {
-  if (process.platform === 'win32') {
-    return ['whisper-cli.exe', 'whisper.exe', 'main.exe', 'whisper-cli', 'whisper', 'main']
+async function extractTarBz2(archivePath: string, targetDir: string): Promise<void> {
+  const stageDir = `${targetDir}.stage-${Date.now()}`
+  fs.mkdirSync(stageDir, { recursive: true })
+  try {
+    const res = await runProcess('tar', ['-xjf', archivePath, '-C', stageDir], 10 * 60 * 1000)
+    if (res.code !== 0) {
+      throw new Error(`Could not extract ${path.basename(archivePath)}: ${res.stderr.trim() || `tar exit ${res.code}`}`)
+    }
+    fs.rmSync(targetDir, { recursive: true, force: true })
+    fs.mkdirSync(path.dirname(targetDir), { recursive: true })
+    // If the archive extracted a single top-level directory, promote it to targetDir.
+    const entries = fs.readdirSync(stageDir, { withFileTypes: true })
+    if (entries.length === 1 && entries[0].isDirectory()) {
+      fs.renameSync(path.join(stageDir, entries[0].name), targetDir)
+      fs.rmSync(stageDir, { recursive: true, force: true })
+    } else {
+      fs.renameSync(stageDir, targetDir)
+    }
+  } catch (err) {
+    try {
+      fs.rmSync(stageDir, { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+    throw err
   }
-  return ['whisper-cli', 'whisper', 'main', 'whisper-cli.exe', 'whisper.exe', 'main.exe']
 }
 
-function findWhisperBinary(): string | null {
-  const override = process.env.REWIND_WHISPER_BIN
-  if (override && isFile(override)) return override
+let activeSetup: Promise<ParakeetFiles> | null = null
 
-  const dirs: string[] = []
-  const custom = whisperDir()
-  dirs.push(custom, path.join(custom, 'bin'))
+export async function ensureParakeetInstalled(
+  emit: (pct: number, stage: string) => void,
+): Promise<ParakeetFiles> {
+  const existing = findParakeetFiles()
+  if (existing) return existing
 
-  const pathEnv = process.env.PATH ?? process.env.Path ?? ''
-  for (const entry of pathEnv.split(path.delimiter)) {
-    const dir = entry.trim().replace(/^"+|"+$/g, '')
-    if (dir) dirs.push(dir)
+  if (activeSetup) {
+    emit(15, 'Waiting for Parakeet download…')
+    return activeSetup
   }
 
-  const names = whisperBinaryNames()
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = path.join(dir, name)
-      if (isFile(candidate)) return candidate
+  const binUrl = SHERPA_BIN_URLS[process.platform]
+  if (!binUrl) {
+    throw new Error(`Automatic Parakeet setup is not supported on ${process.platform}.`)
+  }
+
+  activeSetup = (async () => {
+    const root = sttRootDir()
+    fs.mkdirSync(root, { recursive: true })
+
+    // 1. Download & extract sherpa-onnx runtime if missing
+    const exeName = process.platform === 'win32' ? 'sherpa-onnx-offline.exe' : 'sherpa-onnx-offline'
+    if (!findFileRecursive(parakeetRuntimeDir(), exeName, 3)) {
+      const binArchive = path.join(root, `sherpa-onnx-${SHERPA_VERSION}.tar.bz2`)
+      log.info(`Downloading sherpa-onnx runtime from ${binUrl}`)
+      await downloadFileWithProgress(binUrl, binArchive, (dl, total) => {
+        const mb = (dl / (1024 * 1024)).toFixed(1)
+        const totMb = total > 0 ? (total / (1024 * 1024)).toFixed(0) : '31'
+        const frac = total > 0 ? Math.min(1, dl / total) : 0.5
+        emit(10 + Math.round(frac * 10), `Downloading Parakeet runtime (${mb} / ${totMb} MB)…`)
+      })
+      emit(21, 'Extracting Parakeet runtime…')
+      await extractTarBz2(binArchive, parakeetRuntimeDir())
+      try {
+        fs.rmSync(binArchive, { force: true })
+      } catch {
+        /* ignore */
+      }
+    }
+
+    // 2. Download & extract Parakeet TDT 0.6B v3 int8 model if missing
+    if (!findFileRecursive(parakeetModelDir(), 'encoder.int8.onnx', 2)) {
+      const modelArchive = path.join(root, `${PARAKEET_MODEL_ID}.tar.bz2`)
+      log.info(`Downloading Parakeet model from ${PARAKEET_MODEL_URL}`)
+      await downloadFileWithProgress(PARAKEET_MODEL_URL, modelArchive, (dl, total) => {
+        const mb = (dl / (1024 * 1024)).toFixed(0)
+        const totMb = total > 0 ? (total / (1024 * 1024)).toFixed(0) : '466'
+        const frac = total > 0 ? Math.min(1, dl / total) : 0.5
+        emit(22 + Math.round(frac * 35), `Downloading Parakeet 0.6B model (${mb} / ${totMb} MB)…`)
+      })
+      emit(58, 'Extracting Parakeet model…')
+      await extractTarBz2(modelArchive, parakeetModelDir())
+      try {
+        fs.rmSync(modelArchive, { force: true })
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const ready = findParakeetFiles()
+    if (!ready) {
+      throw new Error('Parakeet files were downloaded but could not be verified on disk.')
+    }
+    log.info('Parakeet TDT 0.6B v3 ready')
+    return ready
+  })()
+
+  try {
+    return await activeSetup
+  } finally {
+    activeSetup = null
+  }
+}
+
+/**
+ * Extracts the JSON recognition payload from `sherpa-onnx-offline` output.
+ * sherpa-onnx prints a JSON object like:
+ *   {"lang": "", "text": "...", "timestamps": [0.12, ...], "tokens": [" Hello", ...]}
+ * usually to stderr (or stdout).
+ */
+function parseSherpaJson(combinedOutput: string): {
+  text: string
+  tokens: string[]
+  timestamps: number[]
+} | null {
+  const lines = combinedOutput.split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim()
+    if (!line.startsWith('{') || !line.endsWith('}')) continue
+    try {
+      const parsed: unknown = JSON.parse(line)
+      if (!isRecord(parsed)) continue
+      if (typeof parsed.text !== 'string' && !Array.isArray(parsed.tokens)) continue
+      const text = typeof parsed.text === 'string' ? parsed.text : ''
+      const tokens = Array.isArray(parsed.tokens)
+        ? parsed.tokens.filter((t): t is string => typeof t === 'string')
+        : []
+      const timestamps = Array.isArray(parsed.timestamps)
+        ? parsed.timestamps.map((n) => (typeof n === 'number' && Number.isFinite(n) ? n : 0))
+        : []
+      return { text, tokens, timestamps }
+    } catch {
+      /* not the JSON line */
     }
   }
   return null
 }
 
-function findWhisperModel(binaryPath: string): string | null {
-  const override = process.env.REWIND_WHISPER_MODEL
-  if (override && isFile(override)) return override
+/**
+ * Merges SentencePiece subword tokens + per-token start timestamps into
+ * word-level spans with clean start/end bounds.
+ */
+function tokensToWords(
+  tokens: string[],
+  timestamps: number[],
+  fallbackText: string,
+  offsetSec: number,
+  chunkDurationSec: number,
+): WordSpan[] {
+  const rawWords: Array<{ word: string; startSec: number; lastTokenSec: number }> = []
 
-  const dirs = [whisperDir(), path.join(whisperDir(), 'models'), path.dirname(binaryPath)]
-  const candidates: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i]
+    if (!raw) continue
+    // SentencePiece marks word boundaries with leading space or U+2581 (▁)
+    const startsNew = /^[\s\u2581]/.test(raw)
+    const clean = raw.replace(/^[\s\u2581]+/, '').trim()
+    if (!clean) continue
+    // Skip special tokens like <blk>, <|...|>
+    if (/^<.*>$/.test(clean) || /^\[.*\]$/.test(clean)) continue
 
-  for (const dir of dirs) {
-    let entries: fs.Dirent[] = []
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      if (!entry.isFile()) continue
-      if (!entry.name.toLowerCase().endsWith('.bin')) continue
-      const full = path.join(dir, entry.name)
-      if (candidates.includes(full) || !isFile(full)) continue
-      candidates.push(full)
+    const ts = Math.max(0, (timestamps[i] ?? 0) + offsetSec)
+    const isPunctOnly = /^[.,!?;:'"…\-–—]+$/.test(clean)
+
+    if ((startsNew && !isPunctOnly) || rawWords.length === 0) {
+      rawWords.push({ word: clean, startSec: ts, lastTokenSec: ts })
+    } else {
+      const cur = rawWords[rawWords.length - 1]
+      cur.word += clean
+      cur.lastTokenSec = Math.max(cur.lastTokenSec, ts)
     }
   }
 
-  if (candidates.length === 0) return null
-  // Prefer standard ggml-* models if several .bin files are present.
-  candidates.sort((a, b) => {
-    const ag = path.basename(a).toLowerCase().startsWith('ggml-') ? 0 : 1
-    const bg = path.basename(b).toLowerCase().startsWith('ggml-') ? 0 : 1
-    return ag - bg
+  // Fallback if tokens array was empty but text was returned
+  if (rawWords.length === 0 && fallbackText.trim()) {
+    const parts = fallbackText.trim().split(/\s+/).filter(Boolean)
+    const weights = parts.map((p) => Math.max(1, p.length))
+    const total = weights.reduce((a, b) => a + b, 0)
+    let cursor = offsetSec
+    return parts.map((word, idx) => {
+      const span = (chunkDurationSec * weights[idx]) / total
+      const out: WordSpan = { word, startSec: round3(cursor), endSec: round3(cursor + span) }
+      cursor += span
+      return out
+    })
+  }
+
+  const chunkEnd = offsetSec + chunkDurationSec
+  return rawWords.map((item, idx) => {
+    const nextStart = idx + 1 < rawWords.length ? rawWords[idx + 1].startSec : chunkEnd
+    const naturalEnd = Math.max(item.lastTokenSec + 0.14, item.startSec + Math.min(0.9, Math.max(0.18, item.word.length * 0.065)))
+    const endSec = Math.max(item.startSec + 0.08, Math.min(nextStart, naturalEnd, chunkEnd))
+    return {
+      word: item.word,
+      startSec: round3(item.startSec),
+      endSec: round3(endSec),
+    }
   })
-  return candidates[0]
 }
 
-function parseTimestampText(value: unknown): number | null {
-  if (typeof value !== 'string') return null
-  const m = /(?:(\d+):)?(\d+):(\d+)[,.](\d+)/.exec(value.trim())
-  if (!m) return null
-  const fraction = Number(m[4].padEnd(3, '0').slice(0, 3)) / 1000
-  return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + fraction
+async function runParakeetChunk(
+  files: ParakeetFiles,
+  wavPath: string,
+  offsetSec: number,
+  durationSec: number,
+): Promise<WordSpan[]> {
+  const threads = Math.max(2, Math.min(8, Math.floor(os.cpus().length / 2) || 4))
+  const args = [
+    `--tokens=${files.tokens}`,
+    `--encoder=${files.encoder}`,
+    `--decoder=${files.decoder}`,
+    `--joiner=${files.joiner}`,
+    '--model-type=nemo_transducer',
+    `--num-threads=${threads}`,
+    wavPath,
+  ]
+
+  const env = { ...process.env }
+  if (process.platform === 'linux' && files.libDir) {
+    env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH ? `${files.libDir}:${env.LD_LIBRARY_PATH}` : files.libDir
+  }
+
+  const res = await runProcess(files.binary, args, 15 * 60 * 1000, {
+    cwd: path.dirname(files.binary),
+    env,
+  })
+  if (res.code !== 0) {
+    const detail = res.stderr.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' | ')
+    throw new Error(`Parakeet transcription failed: ${detail || `exit code ${res.code}`}`)
+  }
+
+  const parsed = parseSherpaJson(`${res.stdout}\n${res.stderr}`)
+  if (!parsed) return []
+  return tokensToWords(parsed.tokens, parsed.timestamps, parsed.text, offsetSec, durationSec)
 }
 
-function segmentBounds(seg: Record<string, unknown>, fallbackStart: number): { startSec: number; endSec: number } {
-  const offsets = isRecord(seg.offsets) ? seg.offsets : null
-  const stamps = isRecord(seg.timestamps) ? seg.timestamps : null
+async function runParakeet(
+  wavPath: string,
+  durationSec: number,
+  mode: 'sentence' | 'word',
+  emit: (pct: number, stage: string) => void,
+  tempDirs: string[],
+): Promise<SubtitleCue[]> {
+  const files = await ensureParakeetInstalled(emit)
 
-  let fromMs = finiteNumber(offsets?.from)
-  let toMs = finiteNumber(offsets?.to)
-  let startSec = fromMs !== null ? fromMs / 1000 : parseTimestampText(stamps?.from)
-  let endSec = toMs !== null ? toMs / 1000 : parseTimestampText(stamps?.to)
+  let allWords: WordSpan[] = []
 
-  if (startSec === null) startSec = fallbackStart
-  if (endSec === null || endSec < startSec) endSec = startSec + 0.5
-  startSec = Math.max(0, startSec)
-  endSec = Math.max(startSec + 0.05, endSec)
-  return { startSec, endSec }
-}
-
-function parseWhisperJsonWords(raw: unknown): WordSpan[] {
-  const root = isRecord(raw) ? raw : {}
-  const segments: unknown[] = Array.isArray(root.transcription)
-    ? root.transcription
-    : Array.isArray(root.segments)
-      ? root.segments
-      : []
-
-  const words: WordSpan[] = []
-  let previousEnd = 0
-
-  for (const segRaw of segments) {
-    if (!isRecord(segRaw)) continue
-    const seg = segmentBounds(segRaw, previousEnd)
-    previousEnd = Math.max(previousEnd, seg.endSec)
-    const segText = typeof segRaw.text === 'string' ? segRaw.text.trim() : ''
-    const tokens = Array.isArray(segRaw.tokens) ? segRaw.tokens : []
-
-    let produced = false
-    let current: WordSpan | null = null
-
-    for (const tokenRaw of tokens) {
-      if (!isRecord(tokenRaw)) continue
-      const rawText = typeof tokenRaw.text === 'string' ? tokenRaw.text : ''
-      const trimmed = rawText.trim()
-      if (!trimmed) continue
-      if (/^\[.*\]$/.test(trimmed) || /^<\|.*\|>$/.test(trimmed)) continue
-
-      const offsets = isRecord(tokenRaw.offsets) ? tokenRaw.offsets : null
-      const stamps = isRecord(tokenRaw.timestamps) ? tokenRaw.timestamps : null
-      const fromMs = finiteNumber(offsets?.from)
-      const toMs = finiteNumber(offsets?.to)
-      const tokenStartFromStamp = parseTimestampText(stamps?.from)
-      const tokenStartFallback = current ? current.endSec : seg.startSec
-      const tokenEndFromStamp = parseTimestampText(stamps?.to)
-      let startSec: number =
-        fromMs !== null ? fromMs / 1000 : tokenStartFromStamp ?? tokenStartFallback
-      let endSec: number =
-        toMs !== null ? toMs / 1000 : tokenEndFromStamp ?? Math.max(startSec + 0.05, seg.endSec)
-
-      startSec = Math.max(0, startSec)
-      endSec = Math.max(startSec + 0.02, endSec)
-
-      const startsNewWord = /^\s/.test(rawText) || current === null
-      if (startsNewWord) {
-        if (current) words.push(current)
-        current = { word: trimmed, startSec, endSec }
-      } else if (current) {
-        current.word += trimmed
-        current.endSec = Math.max(current.endSec, endSec)
-      }
-      produced = true
-    }
-
-    if (current) words.push(current)
-
-    if (!produced && segText) {
-      const parts = segText.split(/\s+/).filter(Boolean)
-      if (parts.length > 0) {
-        const weights = parts.map((part) => Math.max(1, part.length))
-        const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
-        const duration = Math.max(0.05, seg.endSec - seg.startSec)
-        let cursor = seg.startSec
-        parts.forEach((part, index) => {
-          const span = (duration * weights[index]) / totalWeight
-          words.push({ word: part, startSec: cursor, endSec: cursor + span })
-          cursor += span
-        })
-      }
+  if (durationSec <= CHUNK_THRESHOLD_SEC) {
+    emit(65, 'Transcribing with Parakeet 0.6B…')
+    allWords = await runParakeetChunk(files, wavPath, 0, durationSec)
+  } else {
+    const chunkDir = path.join(os.tmpdir(), `rewind-stt-chunks-${process.pid}-${Date.now()}`)
+    tempDirs.push(chunkDir)
+    emit(62, 'Splitting long audio…')
+    const chunks = await splitWavIntoChunks(wavPath, chunkDir)
+    for (let i = 0; i < chunks.length; i++) {
+      const pct = 64 + Math.round(((i + 0.5) / chunks.length) * 28)
+      emit(pct, `Transcribing chunk ${i + 1} / ${chunks.length} (Parakeet 0.6B)…`)
+      const words = await runParakeetChunk(files, chunks[i].file, chunks[i].offsetSec, chunks[i].durationSec)
+      allWords.push(...words)
     }
   }
 
-  return words.filter((word) => word.word.trim().length > 0).sort((a, b) => a.startSec - b.startSec)
+  emit(94, 'Formatting subtitles…')
+  return mode === 'word' ? buildWordCues(allWords) : buildSentenceCues(allWords)
 }
+
+// ---------------------------------------------------------------------------
+// 3. Cue builders (Sentence & Word modes — both keep exact word timings!)
+// ---------------------------------------------------------------------------
 
 function buildWordCues(input: WordSpan[]): SubtitleCue[] {
   const words: WordSpan[] = input
@@ -388,7 +686,7 @@ function buildWordCues(input: WordSpan[]): SubtitleCue[] {
     .filter((word) => word.word.length > 0)
     .map((word) => ({
       ...word,
-      endSec: Math.max(word.startSec + 0.05, word.endSec),
+      endSec: Math.max(word.startSec + 0.06, word.endSec),
     }))
     .sort((a, b) => a.startSec - b.startSec)
 
@@ -403,8 +701,10 @@ function buildWordCues(input: WordSpan[]): SubtitleCue[] {
 
     if (
       next &&
-      next.startSec - first.endSec <= 0.6 &&
-      next.endSec - first.startSec <= 2.0
+      !/[.,!?;:]$/.test(first.word) &&
+      first.word.length + next.word.length <= 14 &&
+      next.startSec - first.endSec <= 0.45 &&
+      next.endSec - first.startSec <= 1.6
     ) {
       group.push(next)
       index += 2
@@ -434,6 +734,108 @@ function buildWordCues(input: WordSpan[]): SubtitleCue[] {
   return cues
 }
 
+function buildSentenceCues(input: WordSpan[]): SubtitleCue[] {
+  const words: WordSpan[] = input
+    .map((w) => ({
+      word: w.word.trim(),
+      startSec: Math.max(0, finiteNumber(w.startSec) ?? 0),
+      endSec: Math.max(0, finiteNumber(w.endSec) ?? 0),
+    }))
+    .filter((w) => w.word.length > 0)
+    .map((w) => ({ ...w, endSec: Math.max(w.startSec + 0.06, w.endSec) }))
+    .sort((a, b) => a.startSec - b.startSec)
+
+  const cues: SubtitleCue[] = []
+  const stamp = Date.now()
+  let bucket: WordSpan[] = []
+
+  const flush = () => {
+    if (bucket.length === 0) return
+    const first = bucket[0]
+    const last = bucket[bucket.length - 1]
+    cues.push({
+      id: `sub-${stamp}-${cues.length + 1}`,
+      startSec: round3(first.startSec),
+      endSec: round3(Math.max(last.endSec, first.startSec + 0.2)),
+      text: bucket.map((w) => w.word).join(' '),
+      words: bucket.map((w) => ({
+        word: w.word,
+        startSec: round3(w.startSec),
+        endSec: round3(Math.max(w.endSec, w.startSec + 0.05)),
+      })),
+      autoGenerated: true,
+    })
+    bucket = []
+  }
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]
+    if (bucket.length > 0) {
+      const prev = bucket[bucket.length - 1]
+      const gap = w.startSec - prev.endSec
+      const chars = bucket.reduce((acc, item) => acc + item.word.length + 1, 0) + w.word.length
+      if (gap > 0.65 || bucket.length >= 10 || chars > 54 || w.startSec - bucket[0].startSec > 4.8) {
+        flush()
+      }
+    }
+    bucket.push(w)
+    if (/[.!?…]$/.test(w.word)) {
+      flush()
+    }
+  }
+  flush()
+  return cues
+}
+
+// ---------------------------------------------------------------------------
+// 4. Optional whisper.cpp support (when user installs it manually)
+// ---------------------------------------------------------------------------
+
+function whisperDir(): string {
+  try {
+    return path.join(app.getPath('userData'), 'whisper')
+  } catch {
+    return path.join(process.cwd(), 'whisper')
+  }
+}
+
+function findWhisperBinary(): string | null {
+  const override = process.env.REWIND_WHISPER_BIN
+  if (override && isFile(override)) return override
+
+  const dirs = [whisperDir(), path.join(whisperDir(), 'bin')]
+  const names =
+    process.platform === 'win32'
+      ? ['whisper-cli.exe', 'whisper.exe', 'main.exe']
+      : ['whisper-cli', 'whisper', 'main']
+
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = path.join(dir, name)
+      if (isFile(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+function findWhisperModel(binaryPath: string): string | null {
+  const override = process.env.REWIND_WHISPER_MODEL
+  if (override && isFile(override)) return override
+
+  const dirs = [whisperDir(), path.join(whisperDir(), 'models'), path.dirname(binaryPath)]
+  for (const dir of dirs) {
+    let entries: fs.Dirent[] = []
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    const bin = entries.find((e) => e.isFile() && e.name.toLowerCase().endsWith('.bin'))
+    if (bin) return path.join(dir, bin.name)
+  }
+  return null
+}
+
 async function runWhisper(
   binary: string,
   model: string,
@@ -443,272 +845,59 @@ async function runWhisper(
   emit: (pct: number, stage: string) => void,
   tempFiles: string[],
 ): Promise<SubtitleCue[]> {
-  emit(40, 'Running whisper.cpp')
-
-  const args = [
-    '-m',
-    model,
-    '-f',
-    wavPath,
-    '-l',
-    'auto',
-    mode === 'word' ? '-oj' : '-osrt',
-    '-of',
-    outBase,
-  ]
+  emit(40, 'Running whisper.cpp…')
+  const args = ['-m', model, '-f', wavPath, '-l', 'auto', '-osrt', '-of', outBase]
   const result = await runProcess(binary, args, 30 * 60 * 1000)
   if (result.code !== 0) {
-    const lastLine = result.stderr.trim().split(/\r?\n/).filter(Boolean).pop()
-    throw new Error(lastLine || `whisper.cpp exited with code ${result.code}`)
+    throw new Error(result.stderr.trim().split(/\r?\n/).filter(Boolean).pop() || `whisper.cpp exited ${result.code}`)
   }
-
-  emit(85, 'Formatting subtitles')
-
-  if (mode === 'sentence') {
-    const srtPath = `${outBase}.srt`
-    tempFiles.push(srtPath)
-    if (!fs.existsSync(srtPath)) throw new Error('whisper.cpp produced no SRT output')
-    const cues = parseSrt(fs.readFileSync(srtPath, 'utf8'))
-    const stamp = Date.now()
-    return cues.map((cue, index) => ({
-      ...cue,
-      id: `sub-${stamp}-${index + 1}`,
-      autoGenerated: true,
-    }))
-  }
-
-  const jsonPath = `${outBase}.json`
-  tempFiles.push(jsonPath)
-  if (!fs.existsSync(jsonPath)) throw new Error('whisper.cpp produced no JSON output')
-  const parsed: unknown = JSON.parse(fs.readFileSync(jsonPath, 'utf8'))
-  const words = parseWhisperJsonWords(parsed)
-  return buildWordCues(words)
-}
-
-// ---------------------------------------------------------------------------
-// 3. Windows System.Speech fallback
-// ---------------------------------------------------------------------------
-
-const SAPI_SCRIPT = `param([Parameter(Mandatory=$true)][string]$WavPath)
-
-$ErrorActionPreference = 'Stop'
-try {
-  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-} catch {}
-Add-Type -AssemblyName System.Speech
-
-$engine = $null
-try {
-  $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
-} catch {
-  $infos = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
-  if ($null -eq $infos -or $infos.Count -eq 0) { throw 'No Windows speech recognizer is installed' }
-  $engine = New-Object -TypeName System.Speech.Recognition.SpeechRecognitionEngine -ArgumentList $infos[0].Culture
-}
-
-$engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
-$engine.SetInputToWaveFile($WavPath)
-
-$items = New-Object System.Collections.ArrayList
-for ($i = 0; $i -lt 50000; $i++) {
-  $res = $engine.Recognize()
-  if ($null -eq $res) { break }
-  $text = ''
-  if ($null -ne $res.Text) { $text = [string]$res.Text }
-  $pos = 0.0
-  $dur = 0.0
-  $audio = $res.Audio
-  if ($null -ne $audio) {
-    try { $pos = [double]$audio.AudioPosition.TotalSeconds } catch {}
-    try { $dur = [double]$audio.Duration.TotalSeconds } catch {}
-  }
-  $words = New-Object System.Collections.ArrayList
-  if ($null -ne $res.Words) {
-    foreach ($w in $res.Words) {
-      if ($null -ne $w -and $null -ne $w.Text) { [void]$words.Add([string]$w.Text) }
-    }
-  }
-  [void]$items.Add([pscustomobject]@{
-    text = $text
-    audioPosition = $pos
-    audioDuration = $dur
-    words = @($words.ToArray())
-  })
-}
-$engine.Dispose()
-$arr = $items.ToArray()
-if ($arr.Length -eq 0) {
-  Write-Output '[]'
-} elseif ($arr.Length -eq 1) {
-  $one = ConvertTo-Json -InputObject $arr[0] -Depth 6 -Compress
-  Write-Output ('[' + $one + ']')
-} else {
-  Write-Output (ConvertTo-Json -InputObject $arr -Depth 6 -Compress)
-}
-`
-
-function resolvePowerShell(): string {
-  if (process.platform === 'win32') {
-    const root = process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows'
-    const full = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    if (isFile(full)) return full
-  }
-  return 'powershell.exe'
-}
-
-function parseSapiOutput(stdout: string): SapiPhrase[] {
-  const trimmed = stdout.trim()
-  if (!trimmed) return []
-
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    const startCandidates = [trimmed.indexOf('['), trimmed.indexOf('{')].filter((i) => i >= 0)
-    if (startCandidates.length > 0) {
-      const start = Math.min(...startCandidates)
-      const endBracket = trimmed.lastIndexOf(']')
-      const endBrace = trimmed.lastIndexOf('}')
-      const end = Math.max(endBracket, endBrace)
-      if (end > start) {
-        try {
-          parsed = JSON.parse(trimmed.slice(start, end + 1))
-        } catch {
-          parsed = null
-        }
-      }
-    }
-  }
-  if (parsed === null) return []
-
-  const list = Array.isArray(parsed) ? parsed : [parsed]
-  const phrases: SapiPhrase[] = []
-
-  for (const item of list) {
-    if (!isRecord(item)) continue
-    const textRaw = typeof item.text === 'string' ? item.text : typeof item.Text === 'string' ? item.Text : ''
-    const posRaw = finiteNumber(item.audioPosition) ?? finiteNumber(item.AudioPosition)
-    const durRaw = finiteNumber(item.audioDuration) ?? finiteNumber(item.AudioDuration)
-
-    const wordsRaw = item.words ?? item.Words
-    const words: string[] = []
-    if (Array.isArray(wordsRaw)) {
-      for (const w of wordsRaw) {
-        if (typeof w === 'string') {
-          if (w.trim()) words.push(w.trim())
-        } else if (isRecord(w)) {
-          const wt = typeof w.text === 'string' ? w.text : typeof w.Text === 'string' ? w.Text : ''
-          if (wt.trim()) words.push(wt.trim())
-        }
-      }
-    } else if (typeof wordsRaw === 'string') {
-      for (const part of wordsRaw.split(/\s+/)) {
-        if (part.trim()) words.push(part.trim())
-      }
-    }
-
-    const text = textRaw.trim() || words.join(' ')
-    if (!text) continue
-    phrases.push({ text, audioPosition: posRaw, audioDuration: durRaw, words })
-  }
-
-  return phrases
-}
-
-function estimateDurationSec(text: string): number {
-  const wordCount = text.split(/\s+/).filter(Boolean).length
-  return Math.max(0.6, wordCount * 0.35)
-}
-
-function buildSapiCues(phrases: SapiPhrase[], mode: 'sentence' | 'word'): SubtitleCue[] {
+  const srtPath = `${outBase}.srt`
+  tempFiles.push(srtPath)
+  if (!fs.existsSync(srtPath)) throw new Error('whisper.cpp produced no SRT output')
+  const cues = parseSrt(fs.readFileSync(srtPath, 'utf8'))
   const stamp = Date.now()
-  const cues: SubtitleCue[] = []
-  const allWords: WordSpan[] = []
-  let lastEnd = 0
-  let lastPosition = 0
-
-  for (const phrase of phrases) {
-    const text = phrase.text.trim()
-    if (!text) continue
-
-    let startSec =
-      phrase.audioPosition !== null && phrase.audioPosition >= 0
-        ? phrase.audioPosition
-        : lastPosition
-    if (startSec === 0 && lastEnd > 0) startSec = lastEnd
-    startSec = Math.max(0, startSec)
-    lastPosition = startSec
-
-    const duration =
-      phrase.audioDuration !== null && phrase.audioDuration > 0
-        ? phrase.audioDuration
-        : estimateDurationSec(text)
-    const endSec = Math.max(startSec + 0.2, startSec + duration)
-    lastEnd = endSec
-
-    if (mode === 'sentence') {
-      cues.push({
-        id: `sub-${stamp}-${cues.length + 1}`,
-        startSec: round3(startSec),
-        endSec: round3(endSec),
-        text,
-        autoGenerated: true,
+  if (mode === 'word') {
+    const words: WordSpan[] = []
+    for (const cue of cues) {
+      const parts = cue.text.split(/\s+/).filter(Boolean)
+      const dur = Math.max(0.1, cue.endSec - cue.startSec)
+      const step = dur / Math.max(1, parts.length)
+      parts.forEach((word, i) => {
+        words.push({ word, startSec: cue.startSec + i * step, endSec: cue.startSec + (i + 1) * step })
       })
-      continue
     }
-
-    const words = phrase.words.length > 0 ? phrase.words : text.split(/\s+/).filter(Boolean)
-    if (words.length === 0) continue
-    const weights = words.map((word) => Math.max(1, word.length))
-    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
-    let cursor = startSec
-    words.forEach((word, index) => {
-      const span = (duration * weights[index]) / totalWeight
-      allWords.push({ word, startSec: cursor, endSec: cursor + span })
-      cursor += span
-    })
+    return buildWordCues(words)
   }
-
-  return mode === 'word' ? buildWordCues(allWords) : cues
-}
-
-async function runWindowsSpeech(
-  wavPath: string,
-  scriptPath: string,
-  mode: 'sentence' | 'word',
-  emit: (pct: number, stage: string) => void,
-): Promise<SubtitleCue[]> {
-  emit(40, 'Starting Windows Speech recognition')
-  fs.writeFileSync(scriptPath, SAPI_SCRIPT, 'utf8')
-
-  const result = await runProcess(
-    resolvePowerShell(),
-    [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      scriptPath,
-      '-WavPath',
-      wavPath,
-    ],
-    15 * 60 * 1000,
-  )
-  if (result.code !== 0) {
-    const detail = result.stderr.trim().split(/\r?\n/).filter(Boolean).pop()
-    throw new Error(`Windows Speech recognition failed: ${detail ?? `exit code ${result.code}`}`)
-  }
-
-  emit(85, 'Formatting subtitles')
-  const phrases = parseSapiOutput(result.stdout)
-  return buildSapiCues(phrases, mode)
+  return cues.map((cue, index) => ({ ...cue, id: `sub-${stamp}-${index + 1}`, autoGenerated: true }))
 }
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
+
+export function getSttStatus(): SttStatus {
+  if (process.env.REWIND_STT_ENGINE === 'whisper') {
+    const wb = findWhisperBinary()
+    const wm = wb ? findWhisperModel(wb) : null
+    if (wb && wm) {
+      return {
+        engine: 'whisper.cpp',
+        label: 'whisper.cpp (local)',
+        installed: true,
+        downloadSizeMb: 0,
+        supported: true,
+      }
+    }
+  }
+  const parakeetReady = Boolean(findParakeetFiles())
+  return {
+    engine: 'parakeet-tdt-0.6b-v3',
+    label: 'NVIDIA Parakeet TDT 0.6B v3',
+    installed: parakeetReady,
+    downloadSizeMb: parakeetReady ? 0 : 496,
+    supported: Boolean(SHERPA_BIN_URLS[process.platform]),
+  }
+}
 
 export async function generateSubtitlesLocal(
   opts: GenerateSubtitlesOptions,
@@ -720,7 +909,7 @@ export async function generateSubtitlesLocal(
     try {
       onProgress(Math.max(0, Math.min(100, Math.round(pct))), stage)
     } catch {
-      /* progress callbacks must never break transcription */
+      /* never break transcription */
     }
   }
 
@@ -728,45 +917,29 @@ export async function generateSubtitlesLocal(
   const tmpDir = os.tmpdir()
   const wavPath = path.join(tmpDir, `rewind-stt-${uid}.wav`)
   const outBase = path.join(tmpDir, `rewind-stt-${uid}`)
-  const scriptPath = path.join(tmpDir, `rewind-stt-${uid}.ps1`)
-  const tempFiles: string[] = [
-    wavPath,
-    `${outBase}.srt`,
-    `${outBase}.json`,
-    `${outBase}.txt`,
-    scriptPath,
-  ]
+  const tempFiles: string[] = [wavPath, `${outBase}.srt`, `${outBase}.json`, `${outBase}.txt`]
+  const tempDirs: string[] = []
 
-  let result: GenerateSubtitlesResult | null = null
   try {
     if (!fs.existsSync(clipPath)) throw new Error(`Clip not found: ${clipPath}`)
 
-    emit(0, 'Preparing audio')
-    await extractAudio(clipPath, trackStreams, wavPath, emit)
+    emit(0, 'Preparing audio…')
+    const durationSec = await extractAudio(clipPath, trackStreams, wavPath, emit)
 
-    const whisperBin = findWhisperBinary()
-    const whisperModel = whisperBin ? findWhisperModel(whisperBin) : null
-
-    if (whisperBin && whisperModel) {
-      try {
-        const cues = await runWhisper(whisperBin, whisperModel, wavPath, outBase, mode, emit, tempFiles)
-        result = { cues, engine: 'whisper.cpp' }
-      } catch (e) {
-        log.warn(`whisper.cpp failed (${(e as Error).message}); falling back if possible`)
+    // Allow explicit override to whisper.cpp if user configured it
+    if (process.env.REWIND_STT_ENGINE === 'whisper') {
+      const wb = findWhisperBinary()
+      const wm = wb ? findWhisperModel(wb) : null
+      if (wb && wm) {
+        const cues = await runWhisper(wb, wm, wavPath, outBase, mode, emit, tempFiles)
+        emit(100, 'Done (whisper.cpp)')
+        return { cues, engine: 'whisper.cpp' }
       }
-    } else if (whisperBin && !whisperModel) {
-      log.warn('whisper.cpp binary found but no GGML .bin model in the whisper folder; falling back')
     }
 
-    if (!result) {
-      if (process.platform !== 'win32') {
-        throw new Error(
-          'No local speech recognition engine available. Add whisper.cpp (whisper-cli + a GGML .bin model) to the whisper folder.',
-        )
-      }
-      const cues = await runWindowsSpeech(wavPath, scriptPath, mode, emit)
-      result = { cues, engine: 'windows-sapi' }
-    }
+    const cues = await runParakeet(wavPath, durationSec, mode, emit, tempDirs)
+    emit(100, 'Done (Parakeet 0.6B)')
+    return { cues, engine: 'Parakeet TDT 0.6B' }
   } finally {
     for (const file of tempFiles) {
       try {
@@ -775,15 +948,12 @@ export async function generateSubtitlesLocal(
         /* best effort */
       }
     }
-    // Explicitly guarantee the temporary WAV is gone even if cleanup above failed.
-    try {
-      fs.rmSync(wavPath, { force: true })
-    } catch {
-      /* best effort */
+    for (const dir of tempDirs) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true })
+      } catch {
+        /* best effort */
+      }
     }
   }
-
-  if (!result) throw new Error('Subtitle generation produced no result')
-  emit(100, `Done (${result.engine})`)
-  return result
 }

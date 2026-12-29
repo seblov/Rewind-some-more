@@ -898,6 +898,7 @@ function SubtitlesTab({
   const [autoError, setAutoError] = useState<string | null>(null)
   const [srtMessage, setSrtMessage] = useState<string | null>(null)
   const [srtError, setSrtError] = useState<string | null>(null)
+  const [sttInfo, setSttInfo] = useState<{ label: string; installed: boolean; downloadSizeMb: number } | null>(null)
 
   const allStreams = useMemo(() => audioTracks.map((track) => track.stream), [audioTracks])
   const effectiveStreams = useMemo(() => {
@@ -915,6 +916,15 @@ function SubtitlesTab({
   const sortedCues = useMemo(() => [...cues].sort((a, b) => a.startSec - b.startSec), [cues])
 
   const busy = localBusy || Boolean(subtitleBusy)
+
+  useEffect(() => {
+    let alive = true
+    const api = (window as unknown as { electronAPI?: { sttGetStatus?: () => Promise<{ success: boolean; data?: { label: string; installed: boolean; downloadSizeMb: number } }> } }).electronAPI
+    api?.sttGetStatus?.().then((res) => {
+      if (alive && res?.success && res.data) setSttInfo(res.data)
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [busy])
 
   const toggleStream = (stream: number) => {
     const current = effectiveStreams
@@ -1017,9 +1027,21 @@ function SubtitlesTab({
   return (
     <>
       <PanelSection icon={<Captions aria-hidden="true" />} title="Auto-Generate Subtitles (Local STT)">
-        <p className="text-[11px] leading-snug text-ink-faint">
-          Transcribe on-device from the selected audio streams. Nothing leaves your machine.
-        </p>
+        <div className="flex items-center justify-between gap-2 rounded-md border border-line/70 bg-canvas/40 px-2 py-1.5 text-[11px]">
+          <span className="flex min-w-0 items-center gap-1.5 truncate text-ink-muted">
+            <span
+              className={cn(
+                'h-1.5 w-1.5 shrink-0 rounded-full',
+                sttInfo?.installed ? 'bg-live' : 'bg-warn',
+              )}
+              aria-hidden="true"
+            />
+            <span className="truncate">{sttInfo?.label ?? 'NVIDIA Parakeet TDT 0.6B v3'}</span>
+          </span>
+          <span className="shrink-0 text-[10px] text-ink-faint">
+            {sttInfo?.installed ? 'Ready · 0 MB idle' : `~${sttInfo?.downloadSizeMb ?? 496} MB 1st run`}
+          </span>
+        </div>
 
         <Field label="Audio Tracks">
           {audioTracks.length === 0 ? (

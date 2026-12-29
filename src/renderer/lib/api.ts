@@ -226,6 +226,7 @@ export interface RewindApi {
   editorExport(req: ExportRequest): Promise<IpcResult<ExportResult>>
   editorExportCancel(): Promise<IpcResult>
   editorAutoSubtitles(req: { clipPath: string; trackStreams: number[]; mode: 'sentence' | 'word' }): Promise<IpcResult<{ cues: SubtitleCue[]; engine: string }>>
+  sttGetStatus(): Promise<IpcResult<{ engine: string; label: string; installed: boolean; downloadSizeMb: number; supported: boolean }>>
   /** Puts the clip file on the clipboard so it can be pasted into a chat. */
   copyClip(file: string): Promise<IpcResult<{ mode: 'file' | 'path' }>>
   /** Threads for the CPU export fallback; 0 = auto. */
