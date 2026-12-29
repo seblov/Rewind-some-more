@@ -963,7 +963,10 @@ function ProfilesSection() {
         {profiles.map((profile, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
             <span
-              className={cn('w-4 text-center text-[12px] font-medium', i === activeProfile ? 'text-accent' : 'text-ink-faint')}
+              className={cn(
+                'grid h-6 w-6 shrink-0 place-items-center rounded text-xs font-medium',
+                i === activeProfile ? 'bg-accent-soft text-accent-text' : 'text-ink-faint',
+              )}
               title={i === activeProfile ? 'Active profile' : undefined}
             >
               {i + 1}
@@ -974,9 +977,9 @@ function ProfilesSection() {
               maxLength={24}
               aria-label={`Profile ${i + 1} name`}
               onBlur={(e) => save(i, { name: e.target.value }, profile)}
-              className="h-7 w-28 rounded border border-line bg-raised px-2 text-[12px] text-ink outline-none focus:border-accent"
+              className="h-7 w-28 rounded border border-line bg-raised px-2 text-xs text-ink focus:border-accent"
             />
-            <label className="flex items-center gap-1 text-[11px] text-ink-faint">
+            <label className="flex items-center gap-1 text-xs text-ink-faint">
               <input
                 type="number"
                 defaultValue={profile.bufferDuration}
@@ -984,7 +987,7 @@ function ProfilesSection() {
                 max={BUFFER_DURATION_MAX}
                 aria-label={`Profile ${i + 1} buffer seconds`}
                 onBlur={(e) => save(i, { bufferDuration: Number(e.target.value) }, profile)}
-                className="h-7 w-16 rounded border border-line bg-raised px-2 text-[12px] text-ink outline-none focus:border-accent"
+                className="h-7 w-16 rounded border border-line bg-raised px-2 text-xs text-ink focus:border-accent"
               />
               s
             </label>
@@ -992,7 +995,7 @@ function ProfilesSection() {
               value={profile.fps}
               aria-label={`Profile ${i + 1} fps`}
               onChange={(e) => save(i, { fps: Number(e.target.value) }, profile)}
-              className="h-7 rounded border border-line bg-raised px-1.5 text-[12px] text-ink outline-none focus:border-accent"
+              className="h-7 rounded border border-line bg-raised px-1.5 text-xs text-ink focus:border-accent"
             >
               {ALLOWED_FPS.map((fps) => (
                 <option key={fps} value={fps}>
@@ -1004,7 +1007,7 @@ function ProfilesSection() {
               value={profile.visualQuality}
               aria-label={`Profile ${i + 1} quality`}
               onChange={(e) => save(i, { visualQuality: e.target.value as Profile['visualQuality'] }, profile)}
-              className="h-7 rounded border border-line bg-raised px-1.5 text-[12px] text-ink outline-none focus:border-accent"
+              className="h-7 rounded border border-line bg-raised px-1.5 text-xs text-ink focus:border-accent"
             >
               {VISUAL_QUALITIES.map((quality) => (
                 <option key={quality} value={quality}>
@@ -1021,14 +1024,15 @@ function ProfilesSection() {
                   title="Copy the live capture settings into this profile"
                   onClick={() => run(() => api.saveActiveProfile())}
                 >
-                  Save current
+                  Save Current
                 </Button>
               ) : null}
               <Button
                 variant="ghost"
                 size="iconSm"
                 data-testid={`profile-duplicate-${i}`}
-                title={atCap ? `Up to ${PROFILE_COUNT_MAX} profiles` : 'Duplicate this profile'}
+                aria-label={`Duplicate profile ${profile.name}`}
+                title={atCap ? `Up to ${PROFILE_COUNT_MAX} profiles` : 'Duplicate Profile'}
                 disabled={atCap}
                 onClick={() => run(() => api.duplicateProfile(i))}
               >
@@ -1038,12 +1042,13 @@ function ProfilesSection() {
                 variant="ghost"
                 size="iconSm"
                 data-testid={`profile-remove-${i}`}
+                aria-label={`Remove profile ${profile.name}`}
                 title={
                   profiles.length <= 1
                     ? 'Cannot remove the only profile'
                     : i === activeProfile
                       ? 'Switch to another profile before removing it'
-                      : 'Remove'
+                      : 'Remove Profile'
                 }
                 disabled={i === activeProfile || profiles.length <= 1}
                 onClick={() => run(() => api.removeProfile(i))}

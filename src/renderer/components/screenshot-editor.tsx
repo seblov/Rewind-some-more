@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Crop, X } from 'lucide-react'
+import { Dialog as BaseDialog } from '@base-ui-components/react/dialog'
+import { Crop, RotateCcw, X } from 'lucide-react'
 import { api, unwrap } from '../lib/api'
 import { QK } from '../lib/queries'
-import { Button } from './ui'
+import { Button, CenteredSpinner, Dialog } from './ui'
 import type { ScreenshotInfo } from '@shared/types.js'
 
 type Rect = { x0: number; y0: number; x1: number; y1: number }
 
 /**
- * The screenshot editor: crop plus brightness/contrast/saturation, nothing more.
+ * Screenshot editor: crop plus brightness/contrast/saturation.
  *
- * The working bitmap lives on an offscreen canvas; adjustments preview through a
- * CSS filter and are baked in once, at save, through the same filter on the draw.
- * Saving overwrites the original PNG in place after a confirm — the thumbnail
- * cache is dropped main-side, and the rail's query cache is invalidated here.
+ * Uses Base UI Dialog for focus trapping, aria-modal, and Escape handling.
+ * Protects against accidental data loss with an in-app confirmation dialog
+ * before discarding unsaved edits or replacing the original PNG.
  */
 export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onClose: () => void }) {
   const client = useQueryClient()
@@ -29,9 +29,15 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
   const [sel, setSel] = useState<Rect | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const dragRef = useRef(false)
 
-  const { data: dataUrl } = useQuery({
+  const {
+    data: dataUrl,
+    isLoading,
+    error: loadError,
+  } = useQuery({
     queryKey: ['screenshot-data', shot.path],
     queryFn: () => unwrap(api.getScreenshotData(shot.path)),
     staleTime: Infinity,
@@ -53,7 +59,6 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
     img.src = dataUrl
   }, [dataUrl])
 
-  // Copy the working bitmap into the visible canvas whenever it is replaced.
   useEffect(() => {
     const shown = displayRef.current
     if (!shown || !working) return
@@ -62,7 +67,23 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
     shown.getContext('2d')?.drawImage(working, 0, 0)
   }, [working])
 
+  const adjustmentsChanged = brightness !== 100 || contrast !== 100 || saturation !== 100
+  const dirty = cropped || adjustmentsChanged
   const filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)`
+
+  const requestClose = useCallback(() => {
+    if (saving) return
+    if (cropMode) {
+      setCropMode(false)
+      setSel(null)
+      return
+    }
+    if (dirty) {
+      setConfirmDiscard(true)
+      return
+    }
+    onClose()
+  }, [cropMode, dirty, onClose, saving])
 
   const applyCrop = useCallback(() => {
     const shown = displayRef.current
@@ -88,7 +109,6 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
     setCropped(true)
   }, [sel, working])
 
-  /** Restores the untouched screenshot; adjustments are live sliders and survive. */
   const revertCrop = useCallback(() => {
     if (!originalRef.current) return
     setWorking(originalRef.current)
@@ -97,9 +117,14 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
     setCropped(false)
   }, [])
 
+  const resetAdjustments = useCallback(() => {
+    setBrightness(100)
+    setContrast(100)
+    setSaturation(100)
+  }, [])
+
   const save = useCallback(async () => {
     if (!working || saving) return
-    if (!window.confirm('Overwrite the original screenshot? This cannot be undone.')) return
     setSaving(true)
     setError(null)
     try {
@@ -110,20 +135,19 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
       ctx.filter = filter
       ctx.drawImage(working, 0, 0)
       const res = await api.overwriteScreenshot(shot.path, out.toDataURL('image/png'))
-      if (!res.success) throw new Error(res.error || 'Failed to save')
+      if (!res.success) throw new Error(res.error || 'Failed to save screenshot')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['thumb', shot.path] }),
         client.invalidateQueries({ queryKey: QK.screenshots }),
       ])
       onClose()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save')
+      setError(e instanceof Error ? e.message : 'Failed to save screenshot')
     } finally {
       setSaving(false)
     }
   }, [client, filter, onClose, saving, shot.path, working])
 
-  // Pointer handlers for the crop rectangle, in displayed pixels.
   const stageHandlers = {
     onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
       const r = e.currentTarget.getBoundingClientRect()
@@ -140,7 +164,6 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
     },
     onPointerUp: () => {
       dragRef.current = false
-      // A click without a drag clears the selection rather than leaving a sliver.
       setSel((s) => (s && Math.abs(s.x1 - s.x0) < 8 && Math.abs(s.y1 - s.y0) < 8 ? null : s))
     },
   }
@@ -155,82 +178,174 @@ export function ScreenshotEditor({ shot, onClose }: { shot: ScreenshotInfo; onCl
     : null
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-6 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        className="flex h-full max-h-[820px] w-full max-w-[1100px] flex-col rounded-lg border border-line bg-surface shadow-[var(--shadow-pop)]"
-        onClick={(e) => e.stopPropagation()}
+    <>
+      <BaseDialog.Root
+        open
+        onOpenChange={(next) => {
+          if (!next) requestClose()
+        }}
       >
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-line px-3">
-          <p className="truncate text-[13px] font-semibold">Edit screenshot — {shot.name}</p>
-          <Button variant="ghost" size="iconSm" onClick={onClose} aria-label="Close">
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        </div>
+        <BaseDialog.Portal>
+          <BaseDialog.Backdrop className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-[2px]" />
+          <BaseDialog.Popup
+            aria-label={`Edit Screenshot — ${shot.name}`}
+            className="rise fixed left-1/2 top-1/2 z-[100] flex h-[calc(100%-3rem)] max-h-[820px] w-[calc(100%-3rem)] max-w-[1100px] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-line bg-surface shadow-[var(--shadow-pop)] outline-none"
+          >
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-line px-3.5">
+              <BaseDialog.Title className="truncate text-[0.8125rem] font-semibold">
+                Edit Screenshot — {shot.name}
+              </BaseDialog.Title>
+              <Button variant="ghost" size="iconSm" onClick={requestClose} aria-label="Close" title="Close (Esc)">
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
 
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
-          <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
-            {working ? (
-              <canvas
-                ref={displayRef}
-                style={{ filter }}
-                className="block max-h-[70vh] max-w-full"
-              />
-            ) : null}
-            {cropMode && working ? (
-              <div {...stageHandlers} className="absolute inset-0 cursor-crosshair">
-                {box ? (
-                  <div
-                    className="pointer-events-none absolute border border-accent bg-accent/10"
-                    style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
-                  />
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+              {isLoading || (dataUrl && !working) ? (
+                <CenteredSpinner />
+              ) : loadError ? (
+                <div className="flex flex-col items-center gap-2 text-center">
+                  <p className="text-xs text-danger-text">
+                    {loadError instanceof Error ? loadError.message : 'Could not load screenshot.'}
+                  </p>
+                  <Button variant="outline" size="sm" onClick={onClose}>
+                    Close
+                  </Button>
+                </div>
+              ) : (
+                <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+                  {working ? (
+                    <canvas
+                      ref={displayRef}
+                      style={{ filter }}
+                      className="block max-h-[70vh] max-w-full rounded"
+                    />
+                  ) : null}
+                  {cropMode && working ? (
+                    <div {...stageHandlers} className="absolute inset-0 cursor-crosshair">
+                      {box ? (
+                        <div
+                          className="pointer-events-none absolute border border-accent bg-accent/10"
+                          style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+                        />
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            <div className="flex shrink-0 flex-col gap-2.5 border-t border-line px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <Button
+                  size="sm"
+                  variant={cropMode ? 'secondary' : 'outline'}
+                  disabled={!working}
+                  onClick={() => {
+                    setCropMode((v) => !v)
+                    setSel(null)
+                  }}
+                >
+                  <Crop className="h-3.5 w-3.5" />
+                  {cropMode ? 'Cancel Crop' : 'Crop'}
+                </Button>
+                {cropMode ? (
+                  <Button size="sm" variant="primary" onClick={applyCrop} disabled={!sel}>
+                    Apply Crop
+                  </Button>
+                ) : null}
+                {cropped ? (
+                  <Button size="sm" variant="outline" onClick={revertCrop}>
+                    Revert Crop
+                  </Button>
+                ) : null}
+                <Slider label="Brightness" value={brightness} onChange={setBrightness} />
+                <Slider label="Contrast" value={contrast} onChange={setContrast} />
+                <Slider label="Saturation" value={saturation} onChange={setSaturation} />
+                {adjustmentsChanged ? (
+                  <Button size="sm" variant="ghost" onClick={resetAdjustments}>
+                    <RotateCcw className="h-3 w-3" />
+                    Reset Adjustments
+                  </Button>
                 ) : null}
               </div>
-            ) : null}
-          </div>
-        </div>
+              <div className="flex items-center justify-end gap-2">
+                {error ? <p className="mr-auto text-xs text-danger-text">{error}</p> : null}
+                <Button variant="outline" size="sm" onClick={requestClose} disabled={saving}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="dangerOutline"
+                  size="sm"
+                  onClick={() => setConfirmOverwrite(true)}
+                  disabled={saving || !dirty || !working}
+                >
+                  {saving ? 'Saving…' : 'Replace Original…'}
+                </Button>
+              </div>
+            </div>
+          </BaseDialog.Popup>
+        </BaseDialog.Portal>
+      </BaseDialog.Root>
 
-        <div className="flex shrink-0 flex-col gap-2 border-t border-line px-3 py-2.5">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Button
-              size="sm"
-              variant={cropMode ? 'primary' : 'outline'}
-              onClick={() => {
-                setCropMode((v) => !v)
-                setSel(null)
-              }}
-            >
-              <Crop className="h-3.5 w-3.5" />
-              {cropMode ? 'Cancel crop' : 'Crop'}
-            </Button>
-            {cropMode ? (
-              <Button size="sm" onClick={applyCrop} disabled={!sel}>
-                Apply crop
-              </Button>
-            ) : null}
-            {cropped ? (
-              <Button size="sm" variant="outline" onClick={revertCrop}>
-                Revert crop
-              </Button>
-            ) : null}
-            <Slider label="Brightness" value={brightness} onChange={setBrightness} />
-            <Slider label="Contrast" value={contrast} onChange={setContrast} />
-            <Slider label="Saturation" value={saturation} onChange={setSaturation} />
-          </div>
-          <div className="flex items-center justify-end gap-2">
-            {error ? <p className="mr-auto text-[11px] text-warn">{error}</p> : null}
-            <Button variant="outline" size="sm" onClick={onClose}>
+      <Dialog
+        open={confirmOverwrite}
+        title="Replace Original Screenshot?"
+        onClose={() => setConfirmOverwrite(false)}
+        dismissible={!saving}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" className="flex-1" onClick={() => setConfirmOverwrite(false)} disabled={saving}>
               Cancel
             </Button>
-            <Button size="sm" onClick={() => void save()} disabled={saving}>
-              {saving ? 'Saving…' : 'Save'}
+            <Button
+              variant="danger"
+              size="sm"
+              className="flex-1"
+              disabled={saving}
+              onClick={() => {
+                setConfirmOverwrite(false)
+                void save()
+              }}
+            >
+              Replace Original
             </Button>
-          </div>
-        </div>
-      </div>
-    </div>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-ink-muted">
+          Your edits will overwrite <span className="font-medium text-ink">{shot.name}</span>. This cannot be undone.
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={confirmDiscard}
+        title="Close Without Saving?"
+        onClose={() => setConfirmDiscard(false)}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" className="flex-1" onClick={() => setConfirmDiscard(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              className="flex-1"
+              onClick={() => {
+                setConfirmDiscard(false)
+                onClose()
+              }}
+            >
+              Discard Changes
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-ink-muted">
+          Your edits to <span className="font-medium text-ink">{shot.name}</span> have not been saved.
+        </p>
+      </Dialog>
+    </>
   )
 }
 
@@ -244,7 +359,7 @@ function Slider({
   onChange: (v: number) => void
 }) {
   return (
-    <label className="flex items-center gap-2 text-[11px] text-ink-muted">
+    <label className="flex items-center gap-2 text-xs text-ink-muted">
       {label}
       <input
         type="range"

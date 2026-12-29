@@ -59,7 +59,7 @@ export function VolumeControl({
     if (drag !== null) onVolumeChange(snap(drag / max))
     setDrag(null)
   }
-  const readout = drag === null && level.muted ? 'muted' : format(snap(shown / max))
+  const readout = drag === null && level.muted ? 'Muted' : format(snap(shown / max))
   const MuteIcon = level.muted ? VolumeX : Volume2
 
   return (
@@ -71,9 +71,9 @@ export function VolumeControl({
           disabled={disabled}
           aria-label={level.muted ? `Unmute ${label}` : `Mute ${label}`}
           aria-pressed={level.muted}
-          className="shrink-0 text-ink-faint transition-colors hover:text-ink disabled:pointer-events-none"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-faint transition-colors hover:bg-raised hover:text-ink active:bg-line disabled:pointer-events-none"
         >
-          <MuteIcon className={cn('h-3.5 w-3.5', level.muted && 'text-danger')} />
+          <MuteIcon className={cn('h-3.5 w-3.5', level.muted && 'text-danger-text')} />
         </button>
       ) : null}
 
@@ -122,17 +122,8 @@ export function HotkeyChip({
   const keys = formatHotkey(hotkey).split('+').map((k) => k.trim()).filter(Boolean)
   const keycap = variant === 'keycap'
 
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={onClick ? `Rebind shortcut, currently ${formatHotkey(hotkey)}` : undefined}
-      title={onClick ? 'Click to rebind' : undefined}
-      className={cn(
-        'group/chip flex min-w-[112px] items-center justify-center gap-1 rounded-md px-1 py-1 transition-colors',
-        keycap ? 'cursor-pointer' : 'hover:bg-raised',
-      )}
-    >
+  const content = (
+    <>
       {keys.length ? (
         keys.map((key, i) => (
           <kbd
@@ -154,12 +145,35 @@ export function HotkeyChip({
             keycap ? 'border-line-strong text-ink-muted' : 'border-line text-ink-faint',
           )}
         >
-          unbound
+          Unbound
         </kbd>
       )}
       {keycap ? (
         <Pencil className="h-3 w-3 shrink-0 text-ink-faint transition-colors group-hover/chip:text-ink" strokeWidth={1.5} />
       ) : null}
+    </>
+  )
+
+  if (!onClick) {
+    return (
+      <div className="flex min-w-[112px] items-center justify-center gap-1 rounded-md px-1 py-1">
+        {content}
+      </div>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Rebind shortcut, currently ${formatHotkey(hotkey)}`}
+      title="Click to rebind"
+      className={cn(
+        'group/chip flex min-h-7 min-w-[112px] items-center justify-center gap-1 rounded-md px-1 py-1 transition-colors',
+        keycap ? 'cursor-pointer' : 'hover:bg-raised',
+      )}
+    >
+      {content}
     </button>
   )
 }

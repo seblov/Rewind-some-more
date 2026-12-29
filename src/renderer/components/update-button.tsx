@@ -51,7 +51,7 @@ export function UpdateButton() {
     if (r.success) setState(r.data as UpdateState)
   }, [])
 
-  // Escape closes and returns focus, matching the clip menu's behaviour.
+  // Escape and outside-click dismiss the popover and return focus on Escape.
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
@@ -60,9 +60,16 @@ export function UpdateButton() {
         hostRef.current?.querySelector('button')?.focus()
       }
     }
+    const onDown = (e: MouseEvent) => {
+      if (hostRef.current?.contains(e.target as Node)) return
+      if ((e.target as HTMLElement).closest?.('[data-update-popover]')) return
+      setOpen(false)
+    }
     window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
     return () => {
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
     }
   }, [open])
 
@@ -88,6 +95,7 @@ export function UpdateButton() {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={label}
+        title={label}
         aria-expanded={open}
         aria-haspopup="dialog"
         disabled={busy}
@@ -106,13 +114,14 @@ export function UpdateButton() {
       {open && target
         ? createPortal(
             <div
+              data-update-popover
               role="dialog"
               aria-label="Updates"
-              className="fixed z-[210] w-[248px] rounded-lg border border-line bg-raised p-3 shadow-[var(--shadow-pop)]"
+              className="rise fixed z-[210] w-[256px] rounded-lg border border-line bg-raised p-3 shadow-[var(--shadow-pop)]"
               style={place(hostRef.current, target)}
               onClick={(e) => e.stopPropagation()}
             >
-              <p className="text-[12px] font-medium">Updates</p>
+              <p className="text-xs font-semibold">Updates</p>
 
               <Body state={state} onCheck={check} onDownload={download} />
             </div>,
@@ -176,13 +185,14 @@ function Body({
         </p>
         <Button
           size="sm"
+          variant="primary"
           className="mt-2 w-full"
           onClick={() => {
             void api.quitAndInstall()
           }}
         >
           <RotateCw className="h-3 w-3" />
-          Restart and install
+          Restart and Install
         </Button>
       </>
     )
@@ -191,13 +201,13 @@ function Body({
   if (state.status === 'error') {
     return (
       <>
-        <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-warn">
-          <AlertCircle className="mt-px h-3 w-3 shrink-0" />
-          <span>{state.error ?? 'Could not check for updates'}</span>
+        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-danger-text">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{state.error ?? 'Could not check for updates.'}</span>
         </p>
         <Button size="sm" variant="outline" className="mt-2 w-full" onClick={onCheck}>
           <RefreshCw className="h-3 w-3" />
-          Try again
+          Try Again
         </Button>
       </>
     )
@@ -212,7 +222,7 @@ function Body({
         </p>
         <Button size="sm" variant="outline" className="mt-2 w-full" onClick={onCheck}>
           <RefreshCw className="h-3 w-3" />
-          Check for updates
+          Check for Updates
         </Button>
       </>
     )
@@ -221,16 +231,13 @@ function Body({
   if (state.status === 'current') {
     return (
       <>
-        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-muted">
-          <Check className="h-3 w-3 text-accent" />
+        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-ink-muted">
+          <Check className="h-3.5 w-3.5 text-accent-text" />
           Rewind is up to date.
         </p>
-        {/* "Check again", not nothing. Without it this state is a dead end --
-            the only route to re-checking would be closing the panel and
-            reopening it, which reads as the feature having stopped working. */}
         <Button size="sm" variant="outline" className="mt-2 w-full" onClick={onCheck}>
           <RefreshCw className="h-3 w-3" />
-          Check again
+          Check Again
         </Button>
       </>
     )
@@ -238,12 +245,12 @@ function Body({
 
   return (
     <>
-      <p className="mt-1.5 text-[11px] text-ink-muted">
+      <p className="mt-1.5 text-xs text-ink-muted">
         Rewind only contacts the network when you check.
       </p>
       <Button size="sm" variant="outline" className="mt-2 w-full" onClick={onCheck}>
         <RefreshCw className="h-3 w-3" />
-        Check for updates
+        Check for Updates
       </Button>
     </>
   )

@@ -65,7 +65,7 @@ export function HotkeyDialog({
   return (
     <Dialog
       open={!!action}
-      title="Set hotkey"
+      title="Set Shortcut"
       onClose={onClose}
       dismissible={!busy}
       footer={
@@ -74,13 +74,20 @@ export function HotkeyDialog({
             Cancel
           </Button>
           <Button variant="primary" size="sm" className="flex-1" onClick={() => void submit()} disabled={busy || !value}>
-            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Save'}
+            {busy ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Saving…
+              </>
+            ) : (
+              'Save'
+            )}
           </Button>
         </>
       }
     >
-      <p className="mb-2 text-[13px] text-ink-muted">
-        Press a key to bind <span className="text-ink">{action ? LABELS[action] : ''}</span>
+      <p className="mb-2 text-[0.8125rem] text-ink-muted">
+        Press a key combination to bind <span className="font-medium text-ink">{action ? LABELS[action] : ''}</span>
       </p>
       <div
         className={
@@ -92,7 +99,7 @@ export function HotkeyDialog({
           {value || 'Unbound'}
         </span>
       </div>
-      {error ? <p className="mt-1.5 text-[11px] text-danger">{error}</p> : null}
+      {error ? <p className="mt-1.5 text-xs text-danger-text">{error}</p> : null}
     </Dialog>
   )
 }

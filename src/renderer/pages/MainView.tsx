@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
+import { PanelRight } from 'lucide-react'
 import { api } from '../lib/api'
 import { QK, bufferActiveQuery, configQuery, sourceNameQuery } from '../lib/queries'
 import { useBackgroundAction, useObsStatus } from '../lib/context'
-import { useClipEvents, useHeldSeconds, useProfileEvents } from '../lib/hooks'
+import { useClipEvents, useProfileEvents } from '../lib/hooks'
 import { Titlebar } from '../components/titlebar'
 import { Deck } from '../components/deck'
 import { Rail } from '../components/rail'
@@ -77,11 +77,24 @@ export function MainView() {
   // clamped to the window. Deriving rather than overwriting means a temporarily
   // narrow window (or a blip while it starts) cannot quietly eat the choice.
   const [preferredRail, setPreferredRail] = useState(readRailWidth)
+  const [railCollapsed, setRailCollapsed] = useState(false)
   const [paneSpace, setPaneSpace] = useState(() => window.innerWidth)
   const [resizing, setResizing] = useState(false)
   const panesRef = useRef<HTMLDivElement | null>(null)
 
   const railWidth = clampRail(preferredRail, paneSpace)
+
+  // Cmd/Ctrl+\ toggles the clips sidebar, matching desktop split-view conventions.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault()
+        setRailCollapsed((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // Measured, not inferred: the row reports its own width and re-reports whenever
   // it changes, which is what keeps the split inside the current window.
@@ -228,7 +241,24 @@ export function MainView() {
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden">
-      <Titlebar />
+      <Titlebar
+        trailing={
+          <button
+            type="button"
+            data-testid="toggle-rail"
+            onClick={() => setRailCollapsed((v) => !v)}
+            aria-pressed={!railCollapsed}
+            aria-label={railCollapsed ? 'Show clips sidebar' : 'Hide clips sidebar'}
+            title={railCollapsed ? 'Show Clips Sidebar (Ctrl+\\)' : 'Hide Clips Sidebar (Ctrl+\\)'}
+            className={cn(
+              'flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-raised hover:text-ink',
+              railCollapsed ? 'text-ink-faint' : 'text-ink-muted',
+            )}
+          >
+            <PanelRight className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        }
+      />
 
       <div ref={panesRef} className="flex min-h-0 flex-1">
         {/* The deck: the buffer dial, the capture actions and the buffer limit. */}
@@ -249,10 +279,10 @@ export function MainView() {
           />
 
           {status === 'error' ? (
-            <div className="mx-3 mb-2 flex items-start gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2">
+            <div className="mx-4 mb-3 flex items-start gap-2.5 rounded-lg border border-danger/35 bg-danger-soft px-3 py-2.5">
               <div className="min-w-0 flex-1">
-                <p className="text-[12px] font-medium text-danger">Recording not ready</p>
-                <p className="text-[11px] text-ink-muted">{message ?? 'Recording failed to start'}</p>
+                <p className="text-xs font-semibold text-danger-text">Recording Not Ready</p>
+                <p className="mt-0.5 text-xs text-ink-muted">{message ?? 'Recording failed to start.'}</p>
               </div>
               <Button
                 variant="outline"
@@ -270,132 +300,71 @@ export function MainView() {
           ) : null}
         </div>
 
-        {/* The divider: drag it to trade width between the deck and the rail. */}
-        <div
-          data-testid="pane-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the clips panel"
-          aria-valuenow={railWidth}
-          aria-valuemin={RAIL_MIN}
-          aria-valuemax={RAIL_MAX}
-          tabIndex={0}
-          title="Drag to resize · double-click to reset"
-          onPointerDown={startRailDrag}
-          onDoubleClick={() => setPreferredRail(RAIL_DEFAULT)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowLeft') {
-              e.preventDefault()
-              nudgeRail(RAIL_STEP)
-            } else if (e.key === 'ArrowRight') {
-              e.preventDefault()
-              nudgeRail(-RAIL_STEP)
-            } else if (e.key === 'Home') {
-              e.preventDefault()
-              setPreferredRail(RAIL_DEFAULT)
-            }
-          }}
-          className="group relative flex w-2 shrink-0 cursor-col-resize items-center justify-center outline-none focus-visible:bg-accent/5"
-        >
-          {/* The line itself, lit while the pointer is on it or a drag is running. */}
-          <span
-            aria-hidden="true"
-            className={cn(
-              'pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors',
-              resizing ? 'bg-accent' : 'bg-line group-hover:bg-line-strong group-focus-visible:bg-accent/60',
-            )}
-          />
-          {/* A grip, so the divider reads as something you can take hold of. */}
-          <span
-            aria-hidden="true"
-            className={cn(
-              'pointer-events-none absolute left-1/2 top-1/2 h-8 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity',
-              resizing
-                ? 'bg-accent opacity-100'
-                : 'bg-line-strong opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100',
-            )}
-          />
-        </div>
+        {!railCollapsed ? (
+          <>
+            {/* The divider: drag it to trade width between the deck and the rail. */}
+            <div
+              data-testid="pane-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize the clips panel"
+              aria-valuenow={railWidth}
+              aria-valuemin={RAIL_MIN}
+              aria-valuemax={RAIL_MAX}
+              tabIndex={0}
+              title="Drag to resize · double-click to reset"
+              onPointerDown={startRailDrag}
+              onDoubleClick={() => setPreferredRail(RAIL_DEFAULT)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') {
+                  e.preventDefault()
+                  nudgeRail(RAIL_STEP)
+                } else if (e.key === 'ArrowRight') {
+                  e.preventDefault()
+                  nudgeRail(-RAIL_STEP)
+                } else if (e.key === 'Home') {
+                  e.preventDefault()
+                  setPreferredRail(RAIL_DEFAULT)
+                }
+              }}
+              className="group relative flex w-2 shrink-0 cursor-col-resize items-center justify-center before:absolute before:-inset-x-1.5 before:inset-y-0"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors',
+                  resizing ? 'bg-accent' : 'bg-line group-hover:bg-line-strong group-focus-visible:bg-accent',
+                )}
+              />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none absolute left-1/2 top-1/2 h-8 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity',
+                  resizing
+                    ? 'bg-accent opacity-100'
+                    : 'bg-line-strong opacity-40 group-hover:opacity-100 group-focus-visible:opacity-100',
+                )}
+              />
+            </div>
 
-        {/* The rail: the only scrolling column in the panel. */}
-        <aside
-          data-testid="rail-pane"
-          style={{ width: railWidth }}
-          className="flex shrink-0 flex-col overflow-hidden px-3 pb-3 pt-2"
-        >
-          <Rail
-            view={view}
-            onViewChange={setView}
-            onOpenFolder={openFolder}
-            lastSavedAt={lastSaved}
-            railWidth={railWidth}
-            bufferActive={bufferActive}
-          />
-        </aside>
+            {/* The rail: the only scrolling column in the panel. */}
+            <aside
+              data-testid="rail-pane"
+              style={{ width: railWidth }}
+              className="flex shrink-0 flex-col overflow-hidden px-3 pb-3 pt-2"
+            >
+              <Rail
+                view={view}
+                onViewChange={setView}
+                onOpenFolder={openFolder}
+                lastSavedAt={lastSaved}
+                railWidth={railWidth}
+                bufferActive={bufferActive}
+              />
+            </aside>
+          </>
+        ) : null}
       </div>
-
-      <StatusStrip
-        status={status}
-        message={message}
-        bufferActive={bufferActive}
-        bufferStartedAt={bufferState?.startedAt ?? 0}
-        bufferSeconds={config?.bufferDuration ?? 60}
-      />
-
-      {/* Fixed wash over everything; never inside a scrolling column. */}
-      <div className="grain" aria-hidden="true" />
-    </div>
-  )
-}
-
-/** One line of engine state, kept out of the way at the bottom of the panel. */
-function StatusStrip({
-  status,
-  message,
-  bufferActive,
-  bufferStartedAt,
-  bufferSeconds,
-}: {
-  status: string
-  message?: string
-  bufferActive: boolean
-  bufferStartedAt: number
-  bufferSeconds: number
-}) {
-  // The same number the dial shows, from the same implementation (lib/hooks.ts), so
-  // the two cannot disagree about how much footage is held right now.
-  const held = useHeldSeconds(bufferActive, bufferStartedAt, bufferSeconds)
-  const full = held >= bufferSeconds
-
-  return (
-    <div className="flex h-9 shrink-0 items-center justify-center gap-3 border-t border-line px-3 text-[13px] text-ink-muted">
-      {status === 'initializing' ? (
-        <span className="flex items-center gap-1.5">
-          <Loader2 className="h-2.5 w-2.5 animate-spin" />
-          {message ?? 'Starting engine…'}
-        </span>
-      ) : status === 'paused' ? (
-        'Buffer paused'
-      ) : status === 'saving' ? (
-        <span className="flex items-center gap-1.5">
-          <Loader2 className="h-2.5 w-2.5 animate-spin" />
-          {message ?? 'Saving clip…'}
-        </span>
-      ) : status === 'ready' ? (
-        <span className="flex items-center gap-3">
-          <span
-            className="flex items-center gap-1.5"
-            title={`${held} of ${bufferSeconds} seconds of footage recoverable`}
-          >
-            <span className={cn('h-2 w-2 rounded-full', full ? 'bg-accent' : 'bg-ink-muted')} />
-            <span className="tabular font-medium text-ink">
-              {held}s of {bufferSeconds}s buffered
-            </span>
-          </span>
-        </span>
-      ) : status === 'error' ? (
-        <span className="text-danger">{message ?? 'Engine not ready'}</span>
-      ) : null}
     </div>
   )
 }

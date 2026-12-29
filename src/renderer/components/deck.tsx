@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Camera, ChevronDown, ChevronUp, CircleDot, Save, Sliders } from 'lucide-react'
+import { Camera, CircleDot, Minus, Plus, Save, Sliders } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { api } from '../lib/api'
 import { useBackgroundAction } from '../lib/context'
@@ -84,7 +84,7 @@ export function BufferDial({
       title={active ? 'Click to stop the buffer' : 'Click to start the buffer'}
       whileTap={{ scale: 0.98 }}
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-      className="group relative grid h-[150px] w-[150px] shrink-0 cursor-pointer place-items-center rounded-full outline-none transition-colors hover:bg-raised/40 focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default disabled:opacity-60"
+      className="group relative grid h-[150px] w-[150px] shrink-0 cursor-pointer place-items-center rounded-full transition-colors hover:bg-raised/40 focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60"
     >
       <svg viewBox="0 0 150 150" className="h-[150px] w-[150px] -rotate-90">
         <circle cx="75" cy="75" r={DIAL_RADIUS} fill="none" stroke="var(--color-line)" strokeWidth={2} />
@@ -189,15 +189,12 @@ function ActionRow({
 }) {
   return (
     <div
-      title={disabled ? disabledReason : undefined}
       className={cn(
-        'group flex h-11 items-center gap-3 rounded-lg border px-3 transition-colors',
-        tone === 'primary' && 'border-accent/30 bg-accent-soft hover:border-accent/60',
+        'group flex min-h-11 items-center gap-3 rounded-lg border px-3 py-1.5 transition-colors',
+        tone === 'primary' && 'border-accent/35 bg-accent-soft hover:border-accent/65',
         tone === 'quiet' && 'border-line hover:border-line-strong hover:bg-raised',
-        tone === 'danger' && 'border-danger/40 bg-danger/10 hover:border-danger/70',
-        // Faded, and with the hover feedback suppressed so it does not read as
-        // clickable-but-unresponsive.
-        disabled && 'cursor-not-allowed opacity-45 hover:border-line hover:bg-transparent',
+        tone === 'danger' && 'border-danger/45 bg-danger-soft hover:border-danger/70',
+        disabled && 'cursor-not-allowed opacity-55 hover:border-line hover:bg-transparent',
       )}
     >
       <button
@@ -213,12 +210,24 @@ function ActionRow({
         <span
           className={cn(
             'shrink-0',
-            tone === 'primary' ? 'text-accent' : tone === 'danger' ? 'text-danger' : 'text-ink-muted',
+            tone === 'primary' ? 'text-accent-text' : tone === 'danger' ? 'text-danger-text' : 'text-ink-muted',
           )}
         >
           {icon}
         </span>
-        <span className={cn('truncate text-[13px]', tone === 'danger' ? 'text-danger' : 'text-ink')}>{label}</span>
+        <span className="min-w-0 flex-1">
+          <span
+            className={cn(
+              'block truncate text-[0.8125rem] font-medium',
+              tone === 'danger' ? 'text-danger-text' : 'text-ink',
+            )}
+          >
+            {label}
+          </span>
+          {disabled && disabledReason ? (
+            <span className="block truncate text-[0.6875rem] text-ink-faint">{disabledReason}</span>
+          ) : null}
+        </span>
         {busy ? <InlineSpinner /> : null}
       </button>
       {hotkey && onEditHotkey ? <HotkeyChip hotkey={hotkey} onClick={onEditHotkey} variant="keycap" /> : null}
@@ -396,13 +405,11 @@ export function Deck({
           testid="save-clip"
           tone="primary"
           icon={<Save className="h-4 w-4" strokeWidth={1.5} />}
-          label="Save clip"
+          label="Save Clip"
           hotkey={hotkeys?.['save-replay']}
           onClick={onSaveClip}
           onEditHotkey={() => setEditAction('save-replay')}
           busy={saving}
-          // There is nothing to save while the buffer is off. The engine rejects
-          // the call, so leaving the primary action live only promises a failure.
           disabled={!bufferActive}
           disabledReason="Start the buffer to save a clip"
         />
@@ -410,13 +417,11 @@ export function Deck({
           testid="record"
           tone={recording ? 'danger' : 'quiet'}
           icon={<CircleDot className="h-4 w-4" strokeWidth={1.5} />}
-          label={recording ? 'Stop recording' : 'Record'}
+          label={recording ? 'Stop Recording' : 'Record'}
           hotkey={hotkeys?.['toggle-record']}
           onClick={toggleRecording}
           onEditHotkey={() => setEditAction('toggle-record')}
           busy={recordBusy}
-          // Continuous recording rides on the buffer's replay chain: with the buffer
-          // off there is nothing to record, and the engine rejects the start.
           disabled={!bufferActive && !recording}
           disabledReason="Start the buffer to record"
         />
@@ -458,10 +463,16 @@ export function Deck({
           })}
           </div>
 
-          {/* Any window the presets do not cover, inside the engine's range. The
-              spinner is the deck's own: the native one is a light grey box that
-              belongs to no other control here. */}
           <div className="ml-auto flex h-7 items-center rounded-md border border-line bg-raised/50 focus-within:border-accent">
+            <button
+              type="button"
+              aria-label="Shorter buffer"
+              title="Shorter (-5s)"
+              onClick={() => stepLimit(-LIMIT_STEP)}
+              className="flex h-7 w-7 items-center justify-center rounded-l-[5px] border-r border-line text-ink-muted transition-colors hover:bg-raised hover:text-ink"
+            >
+              <Minus className="h-3 w-3" strokeWidth={2} />
+            </button>
             <input
               type="number"
               inputMode="numeric"
@@ -484,29 +495,18 @@ export function Deck({
               aria-label="Custom buffer limit in seconds"
               title={`Custom limit in seconds, up to ${BUFFER_DURATION_MAX / 60} minutes`}
               data-testid="buffer-limit-custom"
-              className="tabular h-full w-[46px] bg-transparent px-2 text-right text-[12px] outline-none"
+              className="tabular h-full w-[44px] bg-transparent px-1.5 text-right text-xs"
             />
-            <span className="flex h-full flex-col border-l border-line">
-              <button
-                type="button"
-                aria-label="Longer buffer"
-                title="Longer"
-                onClick={() => stepLimit(LIMIT_STEP)}
-                className="flex h-1/2 w-4 items-center justify-center rounded-tr-[5px] text-ink-faint transition-colors hover:bg-raised hover:text-ink"
-              >
-                <ChevronUp className="h-2.5 w-2.5" strokeWidth={2} />
-              </button>
-              <button
-                type="button"
-                aria-label="Shorter buffer"
-                title="Shorter"
-                onClick={() => stepLimit(-LIMIT_STEP)}
-                className="flex h-1/2 w-4 items-center justify-center rounded-br-[5px] text-ink-faint transition-colors hover:bg-raised hover:text-ink"
-              >
-                <ChevronDown className="h-2.5 w-2.5" strokeWidth={2} />
-              </button>
-            </span>
-            <span className="pl-1 pr-1.5 text-[11px] text-ink-faint">s</span>
+            <span className="pr-1.5 text-[11px] text-ink-faint">s</span>
+            <button
+              type="button"
+              aria-label="Longer buffer"
+              title="Longer (+5s)"
+              onClick={() => stepLimit(LIMIT_STEP)}
+              className="flex h-7 w-7 items-center justify-center rounded-r-[5px] border-l border-line text-ink-muted transition-colors hover:bg-raised hover:text-ink"
+            >
+              <Plus className="h-3 w-3" strokeWidth={2} />
+            </button>
           </div>
         </div>
 
@@ -524,9 +524,9 @@ export function Deck({
                 title={`${profile.name} · ${profile.bufferDuration}s · ${profile.fps}fps · ${profile.visualQuality}`}
                 onClick={() => switchProfile(i)}
                 className={cn(
-                  'h-6 w-6 rounded text-[11px] font-medium transition-colors',
+                  'h-7 w-7 rounded text-xs font-medium transition-colors',
                   i === activeProfile
-                    ? 'bg-accent text-canvas'
+                    ? 'bg-accent-fill text-on-accent'
                     : 'text-ink-muted hover:bg-raised hover:text-ink',
                 )}
               >
@@ -534,7 +534,7 @@ export function Deck({
               </button>
             ))}
           </div>
-          <span className="min-w-0 truncate text-[11px] text-ink-faint">
+          <span className="min-w-0 truncate text-xs text-ink-faint">
             {profiles[activeProfile]
               ? `${profiles[activeProfile].name} · ${profiles[activeProfile].bufferDuration}s · ${profiles[activeProfile].fps}fps`
               : ''}
@@ -543,7 +543,8 @@ export function Deck({
             variant="ghost"
             size="iconSm"
             data-testid="profile-customize"
-            title="Profiles are customizable — add, rename and save your own in Settings"
+            aria-label="Customize profiles"
+            title="Customize profiles in Settings"
             onClick={() => {
               window.location.hash = '/settings/profiles'
             }}

@@ -63,19 +63,18 @@ export function RestartOverlay() {
     >
       <Loader2 className="h-5 w-5 animate-spin text-accent" aria-hidden />
 
-      <p className="text-[13px] font-medium">{booting ? 'Starting up' : 'Restarting the capture engine'}</p>
+      <p className="text-[0.8125rem] font-semibold">{booting ? 'Starting Rewind' : 'Applying Changes'}</p>
 
-      <p className="max-w-[26ch] text-[11px] leading-snug text-ink-muted">
+      <p className="max-w-[28ch] text-xs leading-snug text-ink-muted">
         {booting
-          ? 'Getting the engine and your display ready.'
-          : (reason ??
-            'Applying your change. Anything you do now would be lost, so the app is paused until the engine is back.')}
+          ? 'Preparing capture…'
+          : (reason ?? 'Rewind will resume in a moment.')}
       </p>
 
-      {stalled && !booting ? (
+      {stalled ? (
         <>
-          <p className="max-w-[30ch] text-[11px] leading-snug text-warn">
-            Taking longer than usual. If it does not finish on its own, the engine can be restarted.
+          <p className="max-w-[30ch] text-xs leading-snug text-warn-text">
+            This is taking longer than expected.
           </p>
           <Button
             variant="outline"
@@ -86,7 +85,7 @@ export function RestartOverlay() {
             }}
           >
             <RotateCcw className="h-3 w-3" />
-            Restart engine
+            Restart Engine
           </Button>
         </>
       ) : null}

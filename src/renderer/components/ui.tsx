@@ -28,21 +28,19 @@ export function cn(...inputs: ClassValue[]): string {
 // ---------------------------------------------------------------------------
 
 const VARIANTS = {
-  primary: 'bg-accent text-canvas hover:bg-accent/90 active:bg-accent/80',
-  secondary: 'bg-raised text-ink hover:bg-line border border-line',
-  ghost: 'text-ink-muted hover:text-ink hover:bg-raised',
-  outline: 'border border-line text-ink-muted hover:text-ink hover:border-line-strong',
-  // Filled danger uses its own darker token and white: `danger` is tuned for text
-  // on the dark surfaces, and `ink` is 90 to 96% depending on the theme, so it
-  // does not clear 4.5:1 on the fill everywhere. White does, at 5.16:1.
-  danger: 'bg-danger-fill text-white hover:bg-danger-fill/90',
+  primary: 'bg-accent-fill text-on-accent hover:bg-accent-fill/90 active:bg-accent-fill/80',
+  secondary: 'bg-raised text-ink hover:bg-line active:bg-line-strong/50 border border-line',
+  ghost: 'text-ink-muted hover:text-ink hover:bg-raised active:bg-line',
+  outline: 'border border-line text-ink-muted hover:text-ink hover:border-line-strong active:bg-raised',
+  danger: 'bg-danger-fill text-white hover:bg-danger-fill/90 active:bg-danger-fill/80',
+  dangerOutline: 'border border-danger/45 text-danger-text hover:bg-danger-soft active:bg-danger/20',
 } as const
 
 const SIZES = {
   sm: 'h-7 px-2.5 text-xs',
-  md: 'h-8 px-3 text-[13px]',
+  md: 'h-8 px-3 text-[0.8125rem]',
   icon: 'h-7 w-7 p-0',
-  iconSm: 'h-6 w-6 p-0',
+  iconSm: 'h-7 w-7 p-0',
 } as const
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -211,7 +209,7 @@ export function PathRow({ label, path, onBrowse }: { label: string; path: string
 
 const TONES = {
   neutral: 'bg-raised text-ink-muted',
-  accent: 'bg-accent-soft text-accent',
+  accent: 'bg-accent-soft text-accent-text',
 } as const
 
 export function Badge({ tone = 'neutral', children }: { tone?: keyof typeof TONES; children: ReactNode }) {
@@ -251,15 +249,15 @@ export function Switch({
       disabled={disabled}
       aria-label={label}
       className={cn(
-        'relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors duration-150',
+        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150',
         'disabled:pointer-events-none disabled:opacity-40',
-        checked ? 'bg-accent' : 'bg-line-strong',
+        checked ? 'bg-accent-fill' : 'bg-line-strong',
       )}
     >
       <BaseSwitch.Thumb
         className={cn(
-          'block h-3.5 w-3.5 rounded-full bg-canvas transition-transform duration-150',
-          checked ? 'translate-x-[15px]' : 'translate-x-[2px]',
+          'block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150',
+          checked ? 'translate-x-[18px]' : 'translate-x-[2px]',
         )}
       />
     </BaseSwitch.Root>
@@ -609,7 +607,7 @@ export function MenuItem({
       className={cn(
         'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] transition-colors',
         'disabled:pointer-events-none disabled:opacity-40',
-        selected ? 'bg-line text-ink' : destructive ? 'text-danger hover:bg-danger/10' : 'hover:bg-line',
+        selected ? 'bg-line text-ink' : destructive ? 'text-danger-text hover:bg-danger-soft' : 'hover:bg-line',
       )}
     >
       {children}

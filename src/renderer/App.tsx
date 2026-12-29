@@ -62,11 +62,19 @@ function RoutedPanel() {
     setRoute('/')
   }, [])
 
-  // Escape leaves settings from anywhere in the page, not just the chevron.
+  // Standard desktop shortcut: Cmd+, / Ctrl+, toggles Settings.
+  // Escape inside Settings is owned by SettingsView (which guards open menus/dialogs).
   useEffect(() => {
-    if (!route.startsWith('/settings')) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isTypingTarget(e.target)) goHome()
+      if ((e.metaKey || e.ctrlKey) && e.key === ',' && !isTypingTarget(e.target)) {
+        e.preventDefault()
+        if (route.startsWith('/settings')) {
+          goHome()
+        } else {
+          window.location.hash = '/settings'
+          setRoute('/settings')
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -115,7 +123,7 @@ export function App() {
             */}
             <Toaster
               position="bottom-center"
-              theme="dark"
+              theme="system"
               toastOptions={{
                 style: {
                   background: 'var(--color-raised)',

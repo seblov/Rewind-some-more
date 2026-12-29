@@ -110,7 +110,7 @@ function CardMenu({
         aria-label="Clip actions"
         title="Clip actions"
         onClick={(e) => e.stopPropagation()}
-        className="flex h-6 w-6 items-center justify-center rounded text-ink-muted transition-colors hover:bg-raised hover:text-ink"
+        className="flex h-7 w-7 items-center justify-center rounded text-ink-muted transition-colors hover:bg-raised hover:text-ink"
       >
         <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} />
       </BaseMenu.Trigger>
@@ -140,8 +140,8 @@ function Item({
     <BaseMenu.Item
       onClick={onSelect}
       className={cn(
-        'flex cursor-default items-center gap-2 rounded px-2 py-1.5 text-[12px] outline-none',
-        destructive ? 'text-danger data-[highlighted]:bg-danger/10' : 'text-ink data-[highlighted]:bg-raised',
+        'flex cursor-default items-center gap-2 rounded px-2 py-1.5 text-xs outline-none',
+        destructive ? 'text-danger-text data-[highlighted]:bg-danger-soft' : 'text-ink data-[highlighted]:bg-raised',
       )}
     >
       {icon}
@@ -221,29 +221,30 @@ function ClipCard({
               {clip.fileSize ? ` · ${formatBytes(clip.fileSize)}` : ''}
             </span>
           </div>
+          {isNew ? <Badge tone="accent">New</Badge> : null}
           {clip.edited ? <Badge tone="accent">Edited</Badge> : null}
           <span onClick={(e) => e.stopPropagation()}>
             <CardMenu open={menuOpen} onOpenChange={setMenuOpen}>
               <Item icon={<Scissors className="h-3.5 w-3.5" strokeWidth={1.5} />} onSelect={onOpenEditor}>
-                Cut in editor
+                Cut in Editor
               </Item>
               <Item
                 icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.5} />}
                 onSelect={() => void api.copyClip(clip.path)}
               >
-                Copy clip
+                Copy Clip
               </Item>
               <Item
                 icon={<FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} />}
                 onSelect={() => void api.showClipInFolder(clip.path)}
               >
-                Show in folder
+                Show in Folder
               </Item>
               <Item
                 icon={<Film className="h-3.5 w-3.5" strokeWidth={1.5} />}
                 onSelect={() => void api.openFile(clip.path)}
               >
-                Open file
+                Open File
               </Item>
               <Item icon={<Pencil className="h-3.5 w-3.5" strokeWidth={1.5} />} onSelect={onRename}>
                 Rename
@@ -461,34 +462,48 @@ export function Rail({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-10 shrink-0 items-center justify-between gap-2 px-1" data-testid="rail">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-testid="rail-segment-clips"
-            aria-pressed={view === 'clips'}
-            onClick={() => onViewChange('clips')}
-            className={cn(
-              'rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
-              view === 'clips' ? 'bg-raised text-ink' : 'text-ink-muted hover:text-ink',
-            )}
+        <div className="flex items-center gap-1.5">
+          <div
+            role="tablist"
+            aria-label="Library view"
+            className="inline-flex items-center rounded-md border border-line bg-surface p-0.5"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                e.preventDefault()
+                onViewChange(view === 'clips' ? 'screenshots' : 'clips')
+              }
+            }}
           >
-            Clips
-          </button>
-          <button
-            type="button"
-            data-testid="rail-segment-screenshots"
-            aria-pressed={view === 'screenshots'}
-            onClick={() => onViewChange('screenshots')}
-            className={cn(
-              'rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
-              view === 'screenshots' ? 'bg-raised text-ink' : 'text-ink-muted hover:text-ink',
-            )}
-          >
-            Screenshots
-          </button>
-          <span className="tabular ml-1 text-[11px] text-ink-faint">{items.length}</span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'clips'}
+              data-testid="rail-segment-clips"
+              onClick={() => onViewChange('clips')}
+              className={cn(
+                'h-7 rounded px-2.5 text-xs font-medium transition-colors',
+                view === 'clips' ? 'bg-raised text-ink shadow-xs' : 'text-ink-muted hover:text-ink',
+              )}
+            >
+              Clips
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'screenshots'}
+              data-testid="rail-segment-screenshots"
+              onClick={() => onViewChange('screenshots')}
+              className={cn(
+                'h-7 rounded px-2.5 text-xs font-medium transition-colors',
+                view === 'screenshots' ? 'bg-raised text-ink shadow-xs' : 'text-ink-muted hover:text-ink',
+              )}
+            >
+              Screenshots
+            </button>
+          </div>
+          <span className="tabular ml-0.5 text-xs text-ink-faint">{items.length}</span>
         </div>
-        <Button variant="ghost" size="iconSm" onClick={onOpenFolder} aria-label="Open folder" title="Open folder">
+        <Button variant="ghost" size="iconSm" onClick={onOpenFolder} aria-label="Open folder" title="Open Folder">
           <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
         </Button>
       </header>

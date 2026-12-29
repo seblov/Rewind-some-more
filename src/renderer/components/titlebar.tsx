@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Copy, Minus, Settings as SettingsIcon, Square, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { GitHubIcon } from './brand-icons'
@@ -21,24 +21,54 @@ const GITHUB_URL = 'https://github.com/seblov/Rewind-some-more'
  * The bar is the drag region. Anything clickable inside it opts out with
  * `no-drag`, or the window swallows the click.
  */
-export function Titlebar() {
+export function Titlebar({
+  title,
+  leading,
+  trailing,
+  inSettings = false,
+}: {
+  title?: string
+  leading?: ReactNode
+  trailing?: ReactNode
+  inSettings?: boolean
+} = {}) {
   // The overlay is a Windows feature. Other platforms get the custom controls.
   const nativeOverlay = api.platform === 'win32'
+  const [focused, setFocused] = useState(() => (typeof document !== 'undefined' ? document.hasFocus() : true))
+
+  useEffect(() => {
+    const onFocus = () => setFocused(true)
+    const onBlur = () => setFocused(false)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
 
   return (
     <header
       data-testid="titlebar"
       className={cn(
-        'drag-region flex h-10 shrink-0 items-center gap-2 border-b border-line bg-canvas pl-3.5',
+        'drag-region flex h-10 shrink-0 items-center gap-2 border-b border-line bg-canvas pl-3.5 transition-opacity',
         nativeOverlay ? 'pr-[150px]' : 'pr-0',
+        !focused && 'opacity-65',
       )}
     >
-      <span className="text-accent">
-        <RewindMark className="h-[18px] w-[18px]" />
-      </span>
-      <h1 className="text-[13px] font-semibold tracking-tight">Rewind</h1>
+      {leading ? (
+        <div className="no-drag flex items-center">{leading}</div>
+      ) : (
+        <span className="text-accent">
+          <RewindMark className="h-[18px] w-[18px]" />
+        </span>
+      )}
+      <h1 className="font-[family-name:var(--font-display)] text-[0.8125rem] font-semibold tracking-tight">
+        {title ?? 'Rewind'}
+      </h1>
 
       <div className="no-drag ml-auto flex items-center gap-1">
+        {trailing}
         <button
           type="button"
           data-testid="titlebar-github"
@@ -51,15 +81,18 @@ export function Titlebar() {
         </button>
         <ThemeButton />
         <UpdateButton />
-        <button
-          type="button"
-          data-testid="titlebar-settings"
-          onClick={() => (window.location.hash = '/settings')}
-          aria-label="Settings"
-          className="flex h-7 w-7 items-center justify-center rounded text-ink-muted transition-colors hover:bg-raised hover:text-ink"
-        >
-          <SettingsIcon className="h-4 w-4" strokeWidth={1.5} />
-        </button>
+        {!inSettings ? (
+          <button
+            type="button"
+            data-testid="titlebar-settings"
+            onClick={() => (window.location.hash = '/settings')}
+            aria-label="Settings"
+            title="Settings (Ctrl+,)"
+            className="flex h-7 w-7 items-center justify-center rounded text-ink-muted transition-colors hover:bg-raised hover:text-ink"
+          >
+            <SettingsIcon className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        ) : null}
 
         {!nativeOverlay ? (
           <>

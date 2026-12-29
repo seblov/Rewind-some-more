@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Pause, Play, Scissors } from 'lucide-react'
 import { api, clipUrl, formatBytes, formatDuration, messageOf } from '../lib/api'
 import { usePreviewAudio } from '../lib/editor-audio'
 import { Button, CenteredSpinner, Dialog, ProgressBar, cn } from './ui'
@@ -65,14 +66,14 @@ function VideoPreview({
     const onPause = () => onPlayStateChange(false)
     const onEnded = () => onPlayStateChange(false)
     const onErr = () => {
-      const codes: Record<number, string> = {
-        1: 'MEDIA_ERR_ABORTED',
-        2: 'MEDIA_ERR_NETWORK',
-        3: 'MEDIA_ERR_DECODE',
-        4: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
-      }
       const code = el.error?.code ?? 0
-      onError(`Video load failed: ${codes[code] ?? `code ${code}`} (${src})`)
+      const reason =
+        code === 3
+          ? 'Preview couldn’t decode this video. You can still trim and save using the timeline.'
+          : code === 4
+            ? 'This video format isn’t supported for live preview. You can still trim and save using the timeline.'
+            : 'Video preview could not be loaded.'
+      onError(reason)
     }
 
     el.addEventListener('timeupdate', onTime)
@@ -672,8 +673,13 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
   // An unsaved name is worth the same warning: nothing has been written under it yet.
   const dirty = edited || renamed
 
+  const [confirmClose, setConfirmClose] = useState(false)
+
   const close = useCallback(() => {
-    if (dirty && !window.confirm('Close without saving your changes?')) return
+    if (dirty) {
+      setConfirmClose(true)
+      return
+    }
     void api.editorCancel()
   }, [dirty])
 
@@ -682,11 +688,6 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
   const summary = [
     `${shape.kept.length} piece${shape.kept.length === 1 ? '' : 's'}`,
     gapCount ? `${gapCount} gap${gapCount === 1 ? '' : 's'}` : null,
-    volumesChanged
-      ? 'audio re-encoded'
-      : gapCount
-        ? 'black and silence in the gap'
-        : 'stream copy when every cut lands on a keyframe',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -741,7 +742,7 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-canvas p-6 text-center">
         <p className="text-sm text-danger">{loadError}</p>
         <Button variant="ghost" size="sm" onClick={() => void api.editorCancel()}>
-          Close editor
+          Close Editor
         </Button>
       </div>
     )
@@ -750,8 +751,8 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-canvas text-ink">
       <header className="flex shrink-0 items-center gap-2 border-b border-line/60 px-5 py-3">
-        <ScissorsIcon />
-        <h1 className="shrink-0 text-sm font-medium">Edit Clip</h1>
+        <Scissors className="h-4 w-4 text-accent-text" strokeWidth={1.75} aria-hidden="true" />
+        <h1 className="shrink-0 text-sm font-semibold">Edit Clip</h1>
         {nameDraft === null ? (
           <button
             type="button"
@@ -833,14 +834,9 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
                   }
                 >
                   {playing ? (
-                    <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                      <rect x="6" y="5" width="4" height="14" rx="1" />
-                      <rect x="14" y="5" width="4" height="14" rx="1" />
-                    </svg>
+                    <Pause className="h-6 w-6 fill-current" aria-hidden="true" />
                   ) : (
-                    <svg className="ml-1 h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                      <path d="M8 5.14v13.72a1 1 0 0 0 1.54.84l10.3-6.86a1 1 0 0 0 0-1.68L9.54 4.3A1 1 0 0 0 8 5.14z" />
-                    </svg>
+                    <Play className="ml-0.5 h-6 w-6 fill-current" aria-hidden="true" />
                   )}
                 </span>
               </button>
@@ -871,10 +867,10 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
               title={
                 range
                   ? `Remove the marked ${rangeLabel(range.to - range.from)} and close the gap (Delete)`
-                  : 'Take the selected piece out and close the sequence up behind it (Delete)'
+                  : 'Remove the selected piece and close the gap (Delete)'
               }
             >
-              {range ? `Cut out ${rangeLabel(range.to - range.from)}` : 'Cut out'}
+              {range ? `Cut Out ${rangeLabel(range.to - range.from)}` : 'Cut Out'}
             </Button>
             <Button
               variant="secondary"
@@ -978,10 +974,7 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
             <p className="text-center text-[11px] text-ink-faint">No audio loaded</p>
           )}
 
-          <div className="tabular flex items-center justify-between pt-1 text-[11px] text-ink-faint">
-            <span>
-              {formatTimecode(currentSec, fps)} / {formatTimecode(shape.duration, fps)}
-            </span>
+          <div className="tabular flex items-center justify-end pt-1 text-xs text-ink-faint">
             <span>{summary}</span>
           </div>
 
@@ -1006,53 +999,51 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
       </div>
 
       <footer className="flex shrink-0 items-center gap-2 border-t border-line/60 px-4 py-2.5">
-        <p className="flex-1 text-[11px] text-ink-faint">
+        <p className="flex-1 text-xs text-ink-faint">
           {saveState.ok
             ? volumesChanged
-              ? 'Audio volumes changed — the clip will be re-encoded.'
+              ? 'Audio levels changed — saving will re-encode the clip.'
               : gapCount
-                ? 'A gap is written as black and silence — this save re-encodes.'
-                : 'Cuts on keyframes save as a stream copy.'
+                ? 'Gaps are saved as black video and silence.'
+                : 'Fast save — no re-encoding needed.'
             : saveState.error}
         </p>
-        {/* The encoder reports its own progress; the bar sits where the disabled
-            buttons are so a long save never reads as a frozen window. */}
         {saving ? (
           <>
-            <span className="tabular shrink-0 text-[11px] text-ink-muted">{savePercent}%</span>
+            <span className="tabular shrink-0 text-xs text-ink-muted">{savePercent}%</span>
             <ProgressBar percent={savePercent} label="Saving the clip" className="w-32 shrink-0" />
           </>
         ) : null}
-        <Button variant="secondary" disabled={!!saving} onClick={close} title="Close the editor (Escape clears the selection first)">
+        <Button variant="ghost" disabled={!!saving} onClick={close} title="Close the editor (Escape clears the selection first)">
           Close
+        </Button>
+        <Button
+          variant="dangerOutline"
+          disabled={!!saving || !saveState.ok}
+          onClick={() => setConfirmReplace(true)}
+          title="Overwrites the original clip after confirmation"
+        >
+          {saving?.mode === 'overwrite' ? 'Saving…' : 'Replace Original…'}
         </Button>
         <Button
           variant="primary"
           disabled={!!saving || !saveState.ok}
           onClick={() => void save('copy')}
-          title="Writes the edit to a new file beside the clip; the original is kept"
+          title="Saves the edit as a new file beside the original"
         >
-          {saving?.mode === 'copy' ? 'Saving…' : 'Save a copy'}
-        </Button>
-        <Button
-          variant="danger"
-          disabled={!!saving || !saveState.ok}
-          onClick={() => setConfirmReplace(true)}
-          title="Writes the edit over the original clip. Asks before replacing it."
-        >
-          {saving?.mode === 'overwrite' ? 'Saving…' : 'Replace original'}
+          {saving?.mode === 'copy' ? 'Saving…' : 'Save Copy'}
         </Button>
       </footer>
 
       <Dialog
         open={confirmReplace}
-        title="Replace the original clip?"
+        title="Replace Original Clip?"
         onClose={() => setConfirmReplace(false)}
         dismissible={!saving}
         footer={
           <>
             <Button variant="ghost" size="sm" className="flex-1" onClick={() => setConfirmReplace(false)} disabled={!!saving}>
-              Keep original
+              Cancel
             </Button>
             <Button
               variant="danger"
@@ -1064,7 +1055,7 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
                 void save('overwrite')
               }}
             >
-              Replace original
+              Replace Original
             </Button>
           </>
         }
@@ -1081,6 +1072,34 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
               be recovered.
             </>
           )}
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={confirmClose}
+        title="Close Without Saving?"
+        onClose={() => setConfirmClose(false)}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" className="flex-1" onClick={() => setConfirmClose(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              className="flex-1"
+              onClick={() => {
+                setConfirmClose(false)
+                void api.editorCancel()
+              }}
+            >
+              Discard Changes
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-ink-muted">
+          Your edits to <span className="font-medium text-ink">{clipName}{ext}</span> have not been saved.
         </p>
       </Dialog>
     </div>
@@ -1287,24 +1306,22 @@ function ExportSection({
             </button>
             <span className="tabular text-[11px] text-ink-muted" data-testid="size-readout">
               {discordBlocked
-                ? `won't fit ${DISCORD_MAX_MB} MB`
+                ? 'Exceeds 50 MB limit'
                 : `≈ ${estMb < 10 || goal === 'discord' ? estMb.toFixed(1) : Math.round(estMb)} MB`}
             </span>
             {savingsLine && !discordBlocked ? (
-              <span className="tabular text-[11px] text-accent">{savingsLine}</span>
+              <span className="tabular text-[11px] text-accent-text">{savingsLine}</span>
             ) : null}
 
-            {/* The action takes the end of the settings line, or a line of its
-                own when there is no room beside them. */}
             <span className="ml-auto" title={exportDisabledReason ?? undefined}>
               <Button
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 data-testid="export-button"
                 disabled={busy || running || exportLength < 1 || discordBlocked}
                 onClick={() => void run()}
               >
-                Compress to new file
+                Compress to New File
               </Button>
             </span>
           </>
@@ -1331,7 +1348,7 @@ function ExportSection({
               Saved <span title={result.path}>{result.path.split(/[\\/]/).pop()}</span> ({formatBytes(result.bytes)})
             </span>
             <Button variant="ghost" size="sm" onClick={() => void api.showClipInFolder(result.path)}>
-              Show in folder
+              Show in Folder
             </Button>
           </span>
         ) : null}
@@ -1677,7 +1694,7 @@ function Timeline({
                 ...(isGap
                   ? {
                       backgroundImage:
-                        'repeating-linear-gradient(45deg, rgba(148,163,184,0.22) 0 3px, transparent 3px 7px)',
+                        'repeating-linear-gradient(45deg, color-mix(in oklch, var(--color-ink-faint) 24%, transparent) 0 3px, transparent 3px 7px)',
                     }
                   : null),
               }}
@@ -1745,12 +1762,10 @@ function Timeline({
             setDrag({ kind: 'playhead' })
           }}
           title={`Playhead — ${formatTimecode(currentSec, fps)} · drag to scrub`}
-          className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-sm bg-ink"
+          className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-sm bg-ink after:absolute after:-inset-2 after:content-['']"
           style={{ left: `${playheadPct}%` }}
         />
 
-        {/* The open edges of the edit: the only two places there is outside footage to
-            trim against. Inside the sequence a piece edge is a cut, not a handle. */}
         {first?.item.kind === 'keep' ? (
           <div
             onMouseDown={(e) => {
@@ -1759,7 +1774,7 @@ function Timeline({
               setDrag({ kind: 'head' })
             }}
             title={`Start of the clip — ${formatTimecode(first.item.srcIn, fps)} · drag to trim`}
-            className="absolute inset-y-0 -left-1.5 w-1.5 cursor-ew-resize rounded-l bg-accent/70 hover:bg-accent"
+            className="absolute inset-y-0 -left-1.5 w-1.5 cursor-ew-resize rounded-l bg-accent/70 hover:bg-accent after:absolute after:-inset-x-2 after:inset-y-0 after:content-['']"
           />
         ) : null}
         {last?.item.kind === 'keep' ? (
@@ -2063,22 +2078,10 @@ function Waveform({ peaks }: { peaks: number[] }) {
       {/* Peak level is the one number worth showing: after normalising, the
           waveform no longer tells you whether the recording was quiet or loud. */}
       {loudest > 0 ? (
-        <span className="ml-1.5 shrink-0 self-start text-[9px] tabular-nums text-ink-muted">
+        <span className="ml-1.5 shrink-0 self-start text-[11px] tabular-nums text-ink-muted">
           peak {loudest < 0.01 ? '<1' : Math.round(loudest * 100)}%
         </span>
       ) : null}
     </div>
-  )
-}
-
-function ScissorsIcon() {
-  return (
-    <svg className="h-4 w-4 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="6" cy="6" r="3" />
-      <circle cx="6" cy="18" r="3" />
-      <path d="M20 4 8.12 15.88" />
-      <path d="M14.47 14.48 20 20" />
-      <path d="M8.12 8.12 12 12" />
-    </svg>
   )
 }

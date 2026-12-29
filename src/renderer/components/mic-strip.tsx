@@ -125,7 +125,7 @@ export function MicStrip() {
     <div
       data-testid="mic-strip"
       title={device ? `Microphone: ${device}` : 'Microphone'}
-      className="ml-auto flex w-9 shrink-0 flex-col items-center gap-2 rounded-md border border-line bg-canvas px-1.5 py-2"
+      className="ml-auto flex w-10 shrink-0 flex-col items-center gap-1.5 rounded-lg border border-line bg-surface px-1.5 py-2"
     >
       <button
         type="button"
@@ -133,14 +133,11 @@ export function MicStrip() {
         aria-pressed={silent}
         aria-label={muteActionLabel}
         title={muteActionLabel}
-        className={cn(
-          'flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-raised',
-          silent && !muted && 'opacity-70',
-        )}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors hover:bg-raised active:bg-line"
       >
         <MuteIcon
-          className={cn('h-3.5 w-3.5', muted ? 'text-ink-faint' : 'text-accent')}
-          strokeWidth={1.5}
+          className={cn('h-3.5 w-3.5', silent ? 'text-danger-text' : 'text-accent-text')}
+          strokeWidth={1.75}
           aria-hidden
         />
       </button>
@@ -153,11 +150,11 @@ export function MicStrip() {
         value={shown}
         aria-label={device ? `Microphone volume (${device})` : 'Microphone volume'}
         onChange={(e) => setDrag(Number(e.target.value))}
-        // Chromium's supported way to lay a range out vertically: the track runs
-        // down the block axis, and `direction: rtl` puts the loud end at the top.
         style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
         className="h-20 w-1.5 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong accent-accent"
       />
+
+      <span className="tabular text-[10px] text-ink-faint">{Math.round(shown * 100)}%</span>
     </div>
   )
 }

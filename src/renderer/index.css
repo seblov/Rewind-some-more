@@ -1,6 +1,5 @@
 @import 'tailwindcss';
 
-@import '@fontsource-variable/orbitron';
 @import '@fontsource-variable/geist';
 @import '@fontsource/geist-mono/400.css';
 @import '@fontsource/geist-mono/500.css';
@@ -8,111 +7,208 @@
 @import '@fontsource-variable/space-grotesk';
 
 /*
- * Rewind design tokens.
+ * Rewind design tokens — Apple HIG Desktop Overhaul.
  *
- * A neutral graphite panel lit by a single deep-indigo signal colour, taken from
- * the cool end of the logo's dial. The recording state is expressed by the buffer
- * sweep filling, not by a red dot, so nothing here competes with the arc for
- * attention.
- *
- * Colour is the one place where the brand and the interface had to be reconciled
- * rather than invented. The reasoning behind the hue choices, including why the
- * semantic colours had to move, is documented internally. Regenerate the artwork with
- * `npm run icons` and review the palette with `npm run palette`.
+ * System UI sans for legibility across all controls and prose; tabular mono
+ * strictly for numeric readouts, timecodes, and file paths. Semantic color
+ * tokens adapt cleanly to both Dark and Light system appearances, as well as
+ * Increase Contrast and Reduce Transparency accessibility settings.
  */
 @theme {
-  /* Orbitron is the app's voice: square, technical, and its own thing. Geist stays
-     behind it in the stack for the glyphs Orbitron does not carry, so a stray
-     symbol falls back per character rather than showing a box. */
-  --font-sans: 'Orbitron Variable', 'Geist Variable', 'Geist Sans', 'SF Pro Display', 'Helvetica Neue', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Geist Variable', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Geist Variable', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Geist Mono', Menlo, Consolas, monospace;
 
-  --color-canvas: oklch(17% 0.006 285);
-  --color-surface: oklch(21% 0.008 285);
-  --color-raised: oklch(25% 0.009 285);
-  --color-line: oklch(30% 0.010 285);
-  --color-line-strong: oklch(38% 0.012 285);
+  /* Dark appearance defaults (Graphite) */
+  --color-canvas: oklch(16% 0.006 285);
+  --color-surface: oklch(20% 0.008 285);
+  --color-raised: oklch(24% 0.009 285);
+  --color-elevated: oklch(22% 0.008 285);
+  --color-line: oklch(31% 0.010 285);
+  --color-line-strong: oklch(40% 0.012 285);
 
-  --color-ink: oklch(96% 0.002 285);
-  --color-ink-muted: oklch(72% 0.008 285);
-  /* Faint is helper text, not decoration. Each theme keeps it above 4.5:1 on
-     `raised`, the lightest surface it sits on: graphite 4.75, terminal 4.67,
-     grotesk 4.64. */
-  --color-ink-faint: oklch(64% 0.010 285);
+  /* Text hierarchy tuned toward 7:1+ in Dark Mode */
+  --color-ink: oklch(97% 0.002 285);
+  --color-ink-muted: oklch(78% 0.008 285);
+  --color-ink-faint: oklch(72% 0.008 285);
 
-  /* Accent is a deep indigo, taken from the cool end of the logo's dial.
-     At hue 285 it sits 263 degrees from danger red and 190 from warn yellow, so
-     the three semantic colours no longer compete -- which the warm accent did,
-     at 33 and 40 degrees. See the internal design notes. */
+  /* Accent split: icon/ring, solid fill (>=5.0:1 with white), text on tint (>=5.2:1) */
   --color-accent: oklch(72% 0.16 285);
+  --color-accent-fill: oklch(54% 0.19 285);
+  --color-on-accent: #ffffff;
+  --color-accent-text: oklch(83% 0.13 285);
   --color-accent-dim: oklch(60% 0.14 285);
   --color-accent-soft: oklch(72% 0.16 285 / 0.14);
 
-  /* Danger has two jobs, and one value cannot clear 4.5:1 for both. As text on
-     the dark surfaces it is the lighter token: 5.18:1 on surface, 4.68:1 on
-     raised. As a filled button it sits under white, so the fill is darker:
-     5.16:1. `ink` is not used there because it drops to 90% in the Terminal theme. */
+  /* Danger & warning split for AA+ contrast on both solid and tinted surfaces */
   --color-danger: oklch(66% 0.2 22);
-  --color-danger-fill: oklch(56% 0.2 22);
-  /* Warn moved amber (80) to yellow (95). Amber was too close to the new accent. */
+  --color-danger-fill: oklch(55% 0.2 22);
+  --color-danger-text: oklch(77% 0.17 22);
+  --color-danger-soft: oklch(66% 0.2 22 / 0.12);
   --color-warn: oklch(84% 0.15 95);
+  --color-warn-text: oklch(86% 0.14 95);
 
-  /* Diffuse elevation. Both of these were referenced by the menu, the toasts and
-     the notification overlay while being defined nowhere, so Tailwind emitted
-     `box-shadow: var(--shadow-raise)` against an empty custom property. That is
-     an invalid value, the declaration was dropped, and those surfaces have had no
-     elevation at all -- a menu that floats with nothing under it reads as part of
-     the panel. On a near-black canvas a tight shadow reads as a smudge rather than
-     as height, so these are wide and low-contrast: separation comes mostly from
-     the border, and the shadow only softens the join. */
   --shadow-raise: 0 1px 2px oklch(0% 0 0 / 0.45), 0 6px 16px oklch(0% 0 0 / 0.4);
   --shadow-pop: 0 2px 6px oklch(0% 0 0 / 0.5), 0 16px 32px oklch(0% 0 0 / 0.45);
 
   --radius: 0.5rem;
 }
 
+:root {
+  color-scheme: dark;
+}
+
 /*
- * Themes.
- *
- * A theme is a palette plus an interface font, applied by setting `data-theme`
- * on the document root (see useTheme in lib/hooks.ts). The @theme block above
- * is Graphite, the default; each block below re-declares the tokens a theme
- * changes, and every utility that references a token picks the override up.
+ * Light appearance — follows system prefers-color-scheme: light automatically.
+ */
+@media (prefers-color-scheme: light) {
+  :root:not([data-appearance='dark']) {
+    color-scheme: light;
+    --color-canvas: oklch(96% 0.004 285);
+    --color-surface: oklch(100% 0 0);
+    --color-raised: oklch(93.5% 0.005 285);
+    --color-elevated: oklch(98% 0.003 285);
+    --color-line: oklch(84% 0.008 285);
+    --color-line-strong: oklch(70% 0.010 285);
+
+    --color-ink: oklch(16% 0.006 285);
+    --color-ink-muted: oklch(40% 0.010 285);
+    --color-ink-faint: oklch(47% 0.010 285);
+
+    --color-accent: oklch(54% 0.20 285);
+    --color-accent-fill: oklch(48% 0.21 285);
+    --color-on-accent: #ffffff;
+    --color-accent-text: oklch(43% 0.20 285);
+    --color-accent-dim: oklch(46% 0.18 285);
+    --color-accent-soft: oklch(54% 0.20 285 / 0.10);
+
+    --color-danger: oklch(55% 0.22 22);
+    --color-danger-fill: oklch(50% 0.22 22);
+    --color-danger-text: oklch(45% 0.21 22);
+    --color-danger-soft: oklch(55% 0.22 22 / 0.10);
+    --color-warn: oklch(62% 0.16 75);
+    --color-warn-text: oklch(46% 0.15 75);
+
+    --shadow-raise: 0 1px 2px oklch(0% 0 0 / 0.08), 0 6px 16px oklch(0% 0 0 / 0.10);
+    --shadow-pop: 0 2px 6px oklch(0% 0 0 / 0.10), 0 16px 32px oklch(0% 0 0 / 0.14);
+  }
+}
+
+/*
+ * Accent & palette themes (Graphite default, Terminal, Grotesk).
+ * All themes preserve legible UI sans for controls/prose and adapt to light mode.
  */
 :root[data-theme='terminal'] {
-  --font-sans: 'JetBrains Mono Variable', 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-mono: 'JetBrains Mono Variable', 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  --color-canvas: oklch(13% 0.018 150);
-  --color-surface: oklch(16% 0.02 150);
-  --color-raised: oklch(19.5% 0.022 150);
-  --color-line: oklch(25% 0.025 150);
-  --color-line-strong: oklch(33% 0.03 150);
+  --color-canvas: oklch(13% 0.016 150);
+  --color-surface: oklch(16.5% 0.018 150);
+  --color-raised: oklch(20.5% 0.02 150);
+  --color-elevated: oklch(18% 0.018 150);
+  --color-line: oklch(27% 0.024 150);
+  --color-line-strong: oklch(36% 0.028 150);
 
-  --color-ink: oklch(90% 0.02 150);
-  --color-ink-muted: oklch(66% 0.03 150);
-  --color-ink-faint: oklch(60% 0.03 150);
+  --color-ink: oklch(93% 0.015 150);
+  --color-ink-muted: oklch(74% 0.025 150);
+  --color-ink-faint: oklch(68% 0.025 150);
 
   --color-accent: oklch(76% 0.17 150);
+  --color-accent-fill: oklch(52% 0.16 150);
+  --color-accent-text: oklch(84% 0.14 150);
   --color-accent-dim: oklch(62% 0.15 150);
   --color-accent-soft: oklch(76% 0.17 150 / 0.14);
 }
 
+@media (prefers-color-scheme: light) {
+  :root[data-theme='terminal']:not([data-appearance='dark']) {
+    --color-canvas: oklch(96% 0.008 150);
+    --color-surface: oklch(100% 0 0);
+    --color-raised: oklch(93.5% 0.010 150);
+    --color-elevated: oklch(98% 0.006 150);
+    --color-line: oklch(84% 0.014 150);
+    --color-line-strong: oklch(70% 0.018 150);
+
+    --color-ink: oklch(16% 0.014 150);
+    --color-ink-muted: oklch(38% 0.018 150);
+    --color-ink-faint: oklch(46% 0.018 150);
+
+    --color-accent: oklch(48% 0.16 150);
+    --color-accent-fill: oklch(44% 0.16 150);
+    --color-accent-text: oklch(38% 0.16 150);
+    --color-accent-soft: oklch(48% 0.16 150 / 0.10);
+  }
+}
+
 :root[data-theme='grotesk'] {
-  --font-sans: 'Space Grotesk Variable', 'Geist Variable', 'SF Pro Display', 'Helvetica Neue', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Space Grotesk Variable', 'Geist Variable', -apple-system, BlinkMacSystemFont, sans-serif;
 
   --color-canvas: oklch(15% 0.012 250);
   --color-surface: oklch(19% 0.014 250);
-  --color-raised: oklch(23% 0.016 250);
-  --color-line: oklch(29% 0.018 250);
-  --color-line-strong: oklch(37% 0.02 250);
+  --color-raised: oklch(23.5% 0.016 250);
+  --color-elevated: oklch(21% 0.015 250);
+  --color-line: oklch(30% 0.018 250);
+  --color-line-strong: oklch(39% 0.02 250);
 
-  --color-ink: oklch(95% 0.004 250);
-  --color-ink-muted: oklch(72% 0.012 250);
-  --color-ink-faint: oklch(62% 0.014 250);
+  --color-ink: oklch(96% 0.004 250);
+  --color-ink-muted: oklch(76% 0.012 250);
+  --color-ink-faint: oklch(70% 0.014 250);
 
   --color-accent: oklch(74% 0.14 235);
+  --color-accent-fill: oklch(52% 0.15 235);
+  --color-accent-text: oklch(84% 0.12 235);
   --color-accent-dim: oklch(60% 0.12 235);
   --color-accent-soft: oklch(74% 0.14 235 / 0.14);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme='grotesk']:not([data-appearance='dark']) {
+    --color-canvas: oklch(96% 0.006 250);
+    --color-surface: oklch(100% 0 0);
+    --color-raised: oklch(93.5% 0.008 250);
+    --color-elevated: oklch(98% 0.005 250);
+    --color-line: oklch(84% 0.012 250);
+    --color-line-strong: oklch(70% 0.015 250);
+
+    --color-ink: oklch(16% 0.010 250);
+    --color-ink-muted: oklch(38% 0.014 250);
+    --color-ink-faint: oklch(46% 0.014 250);
+
+    --color-accent: oklch(50% 0.15 235);
+    --color-accent-fill: oklch(45% 0.16 235);
+    --color-accent-text: oklch(40% 0.16 235);
+    --color-accent-soft: oklch(50% 0.15 235 / 0.10);
+  }
+}
+
+/* Increase Contrast accessibility preference */
+@media (prefers-contrast: more) {
+  :root {
+    --color-line: oklch(48% 0.012 285);
+    --color-line-strong: oklch(64% 0.014 285);
+    --color-ink-muted: oklch(86% 0.006 285);
+    --color-ink-faint: oklch(80% 0.006 285);
+    --color-accent-text: oklch(89% 0.11 285);
+    --color-danger-text: oklch(83% 0.16 22);
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root:not([data-appearance='dark']) {
+      --color-line: oklch(62% 0.010 285);
+      --color-line-strong: oklch(44% 0.012 285);
+      --color-ink-muted: oklch(28% 0.010 285);
+      --color-ink-faint: oklch(34% 0.010 285);
+      --color-accent-text: oklch(36% 0.21 285);
+      --color-danger-text: oklch(38% 0.22 22);
+    }
+  }
+}
+
+/* Reduce Transparency accessibility preference */
+@media (prefers-reduced-transparency: reduce) {
+  [class*='backdrop-blur'] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 @keyframes rewind-scanner {
@@ -124,16 +220,6 @@
   }
 }
 
-/*
- * The capture scanner's motion.
- *
- * transform-origin must resolve against the *viewBox*, not the fill box. The
- * sweep is a partial arc spanning about 35 degrees, so its bounding box is a small
- * off-centre rectangle rather than the ring it sits on. With transform-box:
- * fill-box the rotation pivots around that rectangle's centre and the sweep
- * visibly orbits outside the rings. Against the viewBox, 50% 50% is the circle's
- * centre, which is what the sweep is drawn around.
- */
 .rewind-scanner {
   transform-box: view-box;
   transform-origin: center;
@@ -141,9 +227,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* The sweep is decoration and carries no information, so dropping it costs
-     nothing. Without this it would still spin, because the base rule is the
-     animation itself rather than a transition. */
   .rewind-scanner {
     animation: none;
   }
@@ -166,6 +249,7 @@
     color: var(--color-ink);
     font-family: var(--font-sans);
     font-size: 0.8125rem;
+    line-height: 1.4;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
     user-select: none;
@@ -185,9 +269,6 @@
     cursor: not-allowed;
   }
 
-  /* Chromium draws its own number spinner as a light grey box, which fights this
-     panel. The deck has a stepper of its own (components/deck.tsx), so the native
-     one is removed here rather than left to sit on the dark surface. */
   input[type='number'] {
     appearance: textfield;
     -moz-appearance: textfield;
@@ -202,7 +283,6 @@
 }
 
 @layer utilities {
-  /* Numeric readouts use the mono face so values do not jitter as digits change. */
   .tabular {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
@@ -211,10 +291,8 @@
 
   .label {
     font-size: 0.6875rem;
-    font-weight: 500;
-    /* Orbitron is a wide face with its own spacing, so it needs less tracking than
-       the neutral sans did to read as a caption rather than as spaced-out letters. */
-    letter-spacing: 0.01em;
+    font-weight: 600;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--color-ink-faint);
   }
@@ -234,32 +312,6 @@
     animation: rise 0.18s ease-out;
   }
 
-  /*
-   * Film grain. A fixed, non-interactive wash that keeps the off-black canvas
-   * from reading as flat digital paint.
-   *
-   * It is `position: fixed` on purpose: attached to a scrolling container it
-   * would repaint the whole viewport on every wheel event. Opacity stays at a
-   * register the eye reads as texture rather than noise, and the layer never
-   * takes pointer events.
-   */
-  .grain {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    pointer-events: none;
-    opacity: 0.025;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    background-size: 180px 180px;
-  }
-
-  /*
-   * Frameless window drag regions.
-   *
-   * `-webkit-app-region` is an Electron extension, not a standard CSS property,
-   * so it is written here rather than as a Tailwind arbitrary value. The bar
-   * drags the window; interactive children opt back out with `.no-drag`.
-   */
   .drag-region {
     -webkit-app-region: drag;
   }
@@ -269,26 +321,11 @@
   }
 }
 
-/*
- * Scrollbars.
- *
- * Anything that actually scrolls gets a thin bar drawn from the palette rather
- * than the OS default. The deck previously hid its bar, which left a clipped
- * bottom row with no signal that more content existed.
- */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;
 }
 
-/*
- * Compact deck for short windows.
- *
- * The panel's minimum height leaves 464px for the deck. At the default 24px
- * padding and 32px action gap the Quick clip row sat behind the status strip.
- * Tighten the rhythm only, never the controls. If a larger text size still
- * overflows, the deck's thin scrollbar is now visible.
- */
 @media (max-height: 600px) {
   .deck-scroll {
     padding: 16px;
