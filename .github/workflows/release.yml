@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (installer + portable)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Verify IPC channels
+        run: npm run verify:channels
+
+      - name: Package Windows installer (stamped)
+        run: npm run package
+
+      - name: Verify Rewind.exe metadata
+        run: npm run package:verify-exe
+
+      - name: Package Windows portable zip
+        run: npm run package:portable
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            release/Rewind-*-setup.exe
+            release/Rewind-*-setup.exe.blockmap
+            release/latest.yml
+            release/Rewind-*-portable.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (AppImage + deb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build and package Linux (AppImage + deb)
+        run: npm run package:linux
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: |
+            release/Rewind-*-x64.AppImage
+            release/Rewind-*-amd64.deb
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release-assets
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-release
+          path: release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v${VERSION}"
+          NOTES_FILE="docs/release-notes-${VERSION}.md"
+
+          echo "Publishing ${TAG} with assets:"
+          ls -lh release-assets/
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+          elif [ -f "${NOTES_FILE}" ]; then
+            gh release create "${TAG}" release-assets/* \
+              --title "Rewind ${VERSION}" \
+              --notes-file "${NOTES_FILE}"
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "Rewind ${VERSION}" \
+              --generate-notes
+          fi

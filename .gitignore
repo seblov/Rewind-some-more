@@ -40,3 +40,6 @@ AGENTS.md
 release-verify/
 # Linux capture ffmpeg, fetched by `npm run ffmpeg:linux` (~170MB)
 vendor/linux/ffmpeg
+
+# Local reverse-engineering scratch
+medal/
