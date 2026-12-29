@@ -406,6 +406,7 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
     const frame = fps > 0 ? 1 / fps : 0.033
     let raf = 0
     let piece: Span | null = null
+    let lastUiPush = 0
 
     const tick = () => {
       raf = requestAnimationFrame(tick)
@@ -435,6 +436,15 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
         piece = at === null ? null : spanAtOut(spans, at)
       }
       if (!piece || piece.item.kind !== 'keep') return
+
+      // Drive the playhead & active-word subtitle highlight at ~30 fps instead of
+      // waiting for HTML5 `timeupdate` (~4 Hz / 250 ms), which skips short words.
+      if (now - lastUiPush >= 33) {
+        lastUiPush = now
+        const mapped = piece.outIn + Math.max(0, video.currentTime - piece.item.srcIn)
+        setCurrentSec(mapped)
+      }
+
       if (video.currentTime < piece.item.srcOut - frame) return
 
       // The piece is done. One frame of headroom: the element is asked to stop just

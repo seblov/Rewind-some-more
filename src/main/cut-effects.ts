@@ -112,6 +112,23 @@ function buildAssContent(
           `Dialogue: 3,${formatAssTime(w.startSec)},${formatAssTime(w.endSec)},SubDefault,,0,0,0,,{\\an5\\pos(${subX},${subY})\\c${subHi}${animTag}}${escapeAssText(w.word)}`,
         )
       }
+    } else if (cue.words && cue.words.length > 0) {
+      // Full-sentence mode with per-word active highlighting (non-overlapping spans, no flicker).
+      const words = cue.words
+      for (let wi = 0; wi < words.length; wi++) {
+        const start = wi === 0 ? Math.min(cue.startSec, words[wi].startSec) : words[wi].startSec
+        const end = wi + 1 < words.length ? Math.max(start + 0.02, words[wi + 1].startSec) : Math.max(cue.endSec, words[wi].endSec)
+        const richText = words
+          .map((w, idx) =>
+            idx === wi
+              ? `{\\c${subHi}}${escapeAssText(w.word)}{\\c${subPrimary}}`
+              : escapeAssText(w.word),
+          )
+          .join(' ')
+        lines.push(
+          `Dialogue: 3,${formatAssTime(start)},${formatAssTime(end)},SubDefault,,0,0,0,,{\\an5\\pos(${subX},${subY})}${richText}`,
+        )
+      }
     } else {
       lines.push(
         `Dialogue: 3,${formatAssTime(cue.startSec)},${formatAssTime(cue.endSec)},SubDefault,,0,0,0,,{\\an5\\pos(${subX},${subY})${animTag}}${escapeAssText(cue.text)}`,
