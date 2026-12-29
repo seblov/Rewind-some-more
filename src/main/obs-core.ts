@@ -19,6 +19,9 @@ import type { DeviceKind } from '@shared/types.js'
 
 const log = scope('OBS')
 
+/** Monotonic across ObsCore instances so retries never reuse a pipe name. */
+let nextPipeId = 0
+
 export interface ObsConfig {
   bufferDuration: number
   fps: number
@@ -99,6 +102,7 @@ export function resolveOutputSize(
  */
 export class ObsCore {
   private initialized = false
+  private ipcHosted = false
   private abandoned = false
   private config: ObsConfig
 
@@ -112,8 +116,6 @@ export class ObsCore {
   /** Capture scene claimed for output channel 0; see `ensureOutputScene`. */
   private outputScene: any = null
   private outputSceneBound = false
-
-  private pipeCounter = 0
 
   constructor(config?: Partial<ObsConfig>) {
     this.config = {
@@ -172,42 +174,56 @@ export class ObsCore {
       log.warn('OBS profile does not exist yet; it is written once the engine has created it')
     }
 
-    // Host our own IPC pipe so we own the obs64 child process. The counter lets a
-    // reinit reuse the same name without colliding with the previous instance.
-    const pipe = `rewind-${process.pid}-${++this.pipeCounter}`
+    // Host our own IPC pipe so we own the obs64 child process. The module-level
+    // counter ensures retries and reinits never collide with a previous instance.
+    const pipe = `rewind-${process.pid}-${++nextPipeId}`
     log.info(`Hosting OBS IPC pipe: ${pipe}`)
     mod.NodeObs.IPC.host(pipe)
+    this.ipcHosted = true
 
-    bindObsChildLifetime()
+    try {
+      bindObsChildLifetime()
 
-    mod.NodeObs.SetWorkingDirectory(obsWorkingDirectory())
+      mod.NodeObs.SetWorkingDirectory(obsWorkingDirectory())
 
-    const rc = mod.NodeObs.OBS_API_initAPI('en-US', dataPath, '1.0.0')
-    if (rc !== 0) throw new Error(`OBS initialization failed with code: ${rc}`)
+      const rc = mod.NodeObs.OBS_API_initAPI('en-US', dataPath, '1.0.0')
+      if (rc !== 0) throw new Error(`OBS initialization failed with code: ${rc}`)
 
-    log.info('API initialized successfully')
+      log.info('API initialized successfully')
 
-    if (!wroteProfile) {
-      // First run: OBS just created its profile. Writing it now takes effect on the
-      // next start; without this, a fresh install silently stayed on OBS's 30 fps
-      // default until something else restarted the engine.
-      wroteProfile = writeProfileVideoSettings(dataPath, startupSize, this.config.fps)
-      log.warn(
-        wroteProfile
-          ? 'OBS profile written after engine start; the frame rate applies from the next restart'
-          : 'OBS profile still missing; the frame rate is left at OBS defaults',
-      )
+      if (!wroteProfile) {
+        // First run: OBS just created its profile. Writing it now takes effect on the
+        // next start; without this, a fresh install silently stayed on OBS's 30 fps
+        // default until something else restarted the engine.
+        wroteProfile = writeProfileVideoSettings(dataPath, startupSize, this.config.fps)
+        log.warn(
+          wroteProfile
+            ? 'OBS profile written after engine start; the frame rate applies from the next restart'
+            : 'OBS profile still missing; the frame rate is left at OBS defaults',
+        )
+      }
+
+      this.configureVideo()
+      this.configureAudio()
+
+      this.captureService.setupScene()
+      this.setupAudioSources()
+      this.replayBufferService.setupReplayBuffer()
+
+      this.initialized = true
+      log.info('ObsCore fully initialized')
+    } catch (e) {
+      // Tear down the half-opened IPC channel so a subsequent retry can host a
+      // fresh obs64 process instead of failing with "Failed to make IPC call".
+      try {
+        mod.NodeObs.IPC.disconnect()
+      } catch {
+        /* best effort */
+      }
+      this.ipcHosted = false
+      killObsChildren()
+      throw e
     }
-
-    this.configureVideo()
-    this.configureAudio()
-
-    this.captureService.setupScene()
-    this.setupAudioSources()
-    this.replayBufferService.setupReplayBuffer()
-
-    this.initialized = true
-    log.info('ObsCore fully initialized')
   }
 
   /**
@@ -588,7 +604,17 @@ export class ObsCore {
   async shutdown(): Promise<void> {
     log.info('Shutting down...')
     try {
-      if (!this.initialized) return
+      if (!this.initialized) {
+        if (this.ipcHosted) {
+          try {
+            this.obs?.NodeObs.IPC.disconnect()
+          } catch {
+            /* best effort */
+          }
+          this.ipcHosted = false
+        }
+        return
+      }
 
       if (this.replayBufferService) await this.replayBufferService.dispose()
       if (this.abandoned) return
@@ -627,6 +653,7 @@ export class ObsCore {
       } catch {
         /* best effort */
       }
+      this.ipcHosted = false
 
       await sleep(TIMING.SHUTDOWN_FINAL_CLEANUP)
     } catch (e) {
