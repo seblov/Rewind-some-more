@@ -181,7 +181,9 @@ export interface SubtitleStyle {
   bgRadius: number
   mode: SubtitleMode
   animation: SubtitleAnimation
-  /** Vertical placement 10..95% from top. */
+  /** Horizontal placement 5..95% from left (default 50 = centered). */
+  positionX?: number
+  /** Vertical placement 5..95% from top. */
   positionY: number
 }
 
@@ -198,6 +200,7 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   bgRadius: 8,
   mode: 'full',
   animation: 'pop',
+  positionX: 50,
   positionY: 84,
 }
 

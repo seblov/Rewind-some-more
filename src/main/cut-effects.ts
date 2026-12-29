@@ -99,7 +99,7 @@ function buildAssContent(
   })
 
   const subY = Math.round((subStyle.positionY / 100) * height)
-  const subX = Math.round(width / 2)
+  const subX = Math.round(((subStyle.positionX ?? 50) / 100) * width)
   for (const cue of subtitles) {
     let animTag = ''
     if (subStyle.animation === 'pop') animTag = '\\fscx85\\fscy85\\t(0,120,\\fscx108\\fscy108)\\t(120,220,\\fscx100\\fscy100)'

@@ -1321,15 +1321,37 @@ function SubtitlesTab({
           />
         </Field>
 
-        <SliderRow
-          label="Vertical Position Y"
-          value={style.positionY}
-          min={10}
-          max={95}
-          step={1}
-          onChange={(v) => patchStyle({ positionY: Math.round(v) })}
-          format={(v) => `${Math.round(v)}%`}
-        />
+        <div className="space-y-2 rounded-md border border-line/60 bg-canvas/30 p-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] text-ink-faint">Drag subtitles directly on the preview</span>
+            <button
+              type="button"
+              onClick={() => patchStyle({ positionX: 50, positionY: 84 })}
+              className="text-[10px] font-medium text-accent hover:underline"
+              title="Reset subtitle position to bottom-center"
+            >
+              Reset
+            </button>
+          </div>
+          <SliderRow
+            label="Horizontal Position X"
+            value={style.positionX ?? 50}
+            min={5}
+            max={95}
+            step={1}
+            onChange={(v) => patchStyle({ positionX: Math.round(v) })}
+            format={(v) => `${Math.round(v)}%`}
+          />
+          <SliderRow
+            label="Vertical Position Y"
+            value={style.positionY}
+            min={5}
+            max={95}
+            step={1}
+            onChange={(v) => patchStyle({ positionY: Math.round(v) })}
+            format={(v) => `${Math.round(v)}%`}
+          />
+        </div>
 
         <Field label="Mode">
           <Segmented<SubtitleMode>

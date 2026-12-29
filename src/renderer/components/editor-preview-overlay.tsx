@@ -32,6 +32,8 @@ export interface EditorPreviewOverlayProps {
   onSelectText?: (id: string | null) => void
   /** Called continuously while dragging an overlay, in normalized 0..100 stage coordinates. */
   onMoveText?: (id: string, x: number, y: number) => void
+  /** Called continuously while dragging the subtitle track on the preview, in normalized 5..95 stage coordinates. */
+  onMoveSubtitle?: (x: number, y: number) => void
   className?: string
 }
 
@@ -606,13 +608,17 @@ export function EditorPreviewOverlay({
   selectedTextId,
   onSelectText,
   onMoveText,
+  onMoveSubtitle,
   className,
 }: EditorPreviewOverlayProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [stageHeight, setStageHeight] = useState(0)
   const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [draggingSub, setDraggingSub] = useState(false)
+  const [subSnappedCenter, setSubSnappedCenter] = useState(false)
   const dragRef = useRef<{
     id: string
+    kind: 'text' | 'subtitle'
     pointerId: number
     startX: number
     startY: number
@@ -673,6 +679,7 @@ export function EditorPreviewOverlay({
     onSelectText?.(item.id)
     dragRef.current = {
       id: item.id,
+      kind: 'text',
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
@@ -689,12 +696,48 @@ export function EditorPreviewOverlay({
     }
   }
 
+  const beginSubtitleDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!onMoveSubtitle) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    const rect = rootRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0 || rect.height <= 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    onSelectText?.(null)
+    dragRef.current = {
+      id: '__subtitle__',
+      kind: 'subtitle',
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: clamp(subtitleStyle.positionX ?? 50, 5, 95),
+      originY: clamp(subtitleStyle.positionY, 5, 95),
+      width: rect.width,
+      height: rect.height,
+    }
+    setDraggingSub(true)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      /* pointer capture can fail if the pointer already ended */
+    }
+  }
+
   const moveDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== e.pointerId) return
     e.stopPropagation()
     const dx = ((e.clientX - drag.startX) / drag.width) * 100
     const dy = ((e.clientY - drag.startY) / drag.height) * 100
+    if (drag.kind === 'subtitle') {
+      let nextX = clamp(drag.originX + dx, 5, 95)
+      const snapped = Math.abs(nextX - 50) <= 1.8
+      if (snapped) nextX = 50
+      setSubSnappedCenter(snapped)
+      const nextY = clamp(drag.originY + dy, 5, 95)
+      onMoveSubtitle?.(Math.round(nextX * 10) / 10, Math.round(nextY * 10) / 10)
+      return
+    }
     const nextX = Math.round(clamp(drag.originX + dx, 0, 100) * 100) / 100
     const nextY = Math.round(clamp(drag.originY + dy, 0, 100) * 100) / 100
     onMoveText?.(drag.id, nextX, nextY)
@@ -705,6 +748,8 @@ export function EditorPreviewOverlay({
     if (!drag || drag.pointerId !== e.pointerId) return
     dragRef.current = null
     setDraggingId(null)
+    setDraggingSub(false)
+    setSubSnappedCenter(false)
     try {
       e.currentTarget.releasePointerCapture(e.pointerId)
     } catch {
@@ -771,18 +816,47 @@ export function EditorPreviewOverlay({
         )
       })}
 
-      {/* Active subtitle cue with active-word highlight and animation. */}
+      {/* Center snap guide while dragging subtitles */}
+      {draggingSub && subSnappedCenter ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-accent/60"
+        />
+      ) : null}
+
+      {/* Active subtitle cue with active-word highlight, animation, and drag-to-move. */}
       {activeCue ? (
         <div
           data-testid="preview-subtitle"
-          className="absolute left-1/2 w-[90%] -translate-x-1/2 -translate-y-1/2 text-center"
-          style={{ top: `${clamp(subtitleStyle.positionY, 0, 100)}%`, pointerEvents: 'none' }}
+          className="absolute w-[90%] -translate-x-1/2 -translate-y-1/2 text-center"
+          style={{
+            left: `${clamp(subtitleStyle.positionX ?? 50, 5, 95)}%`,
+            top: `${clamp(subtitleStyle.positionY, 5, 95)}%`,
+            pointerEvents: 'none',
+          }}
         >
           {cueWords.length > 0 ? (
             subtitleStyle.mode === 'partial' ? (
               <div
-                className="inline-block max-w-full align-top"
-                style={{ ...subtitleTypographyStyle(subtitleStyle, fontScale), display: 'inline-block', maxWidth: '100%' }}
+                title={onMoveSubtitle ? 'Drag to reposition subtitles' : undefined}
+                onPointerDown={beginSubtitleDrag}
+                onPointerMove={moveDrag}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+                className={cn(
+                  'inline-block max-w-full align-top transition-shadow',
+                  onMoveSubtitle && 'hover:outline hover:outline-2 hover:outline-dashed hover:outline-accent/70 hover:outline-offset-4',
+                )}
+                style={{
+                  ...subtitleTypographyStyle(subtitleStyle, fontScale),
+                  display: 'inline-block',
+                  maxWidth: '100%',
+                  pointerEvents: onMoveSubtitle ? 'auto' : 'none',
+                  touchAction: onMoveSubtitle ? 'none' : undefined,
+                  cursor: onMoveSubtitle ? (draggingSub ? 'grabbing' : 'grab') : undefined,
+                  outline: draggingSub ? '2px dashed var(--color-accent)' : undefined,
+                  outlineOffset: draggingSub ? 4 : undefined,
+                }}
               >
                 <span
                   key={`${activeCue.id}-${activeWord}`}
@@ -794,8 +868,25 @@ export function EditorPreviewOverlay({
               </div>
             ) : (
               <div
-                className="inline-block max-w-full align-top"
-                style={{ ...subtitleTypographyStyle(subtitleStyle, fontScale), display: 'inline-block', maxWidth: '100%' }}
+                title={onMoveSubtitle ? 'Drag to reposition subtitles' : undefined}
+                onPointerDown={beginSubtitleDrag}
+                onPointerMove={moveDrag}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+                className={cn(
+                  'inline-block max-w-full align-top transition-shadow',
+                  onMoveSubtitle && 'hover:outline hover:outline-2 hover:outline-dashed hover:outline-accent/70 hover:outline-offset-4',
+                )}
+                style={{
+                  ...subtitleTypographyStyle(subtitleStyle, fontScale),
+                  display: 'inline-block',
+                  maxWidth: '100%',
+                  pointerEvents: onMoveSubtitle ? 'auto' : 'none',
+                  touchAction: onMoveSubtitle ? 'none' : undefined,
+                  cursor: onMoveSubtitle ? (draggingSub ? 'grabbing' : 'grab') : undefined,
+                  outline: draggingSub ? '2px dashed var(--color-accent)' : undefined,
+                  outlineOffset: draggingSub ? 4 : undefined,
+                }}
               >
                 {cueWords.map((word, index) => {
                   const isActive = index === activeWord
@@ -818,8 +909,25 @@ export function EditorPreviewOverlay({
             )
           ) : activeCue.text ? (
             <div
-              className="inline-block max-w-full align-top"
-              style={{ ...subtitleTypographyStyle(subtitleStyle, fontScale), display: 'inline-block', maxWidth: '100%' }}
+              title={onMoveSubtitle ? 'Drag to reposition subtitles' : undefined}
+              onPointerDown={beginSubtitleDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              className={cn(
+                'inline-block max-w-full align-top transition-shadow',
+                onMoveSubtitle && 'hover:outline hover:outline-2 hover:outline-dashed hover:outline-accent/70 hover:outline-offset-4',
+              )}
+              style={{
+                ...subtitleTypographyStyle(subtitleStyle, fontScale),
+                display: 'inline-block',
+                maxWidth: '100%',
+                pointerEvents: onMoveSubtitle ? 'auto' : 'none',
+                touchAction: onMoveSubtitle ? 'none' : undefined,
+                cursor: onMoveSubtitle ? (draggingSub ? 'grabbing' : 'grab') : undefined,
+                outline: draggingSub ? '2px dashed var(--color-accent)' : undefined,
+                outlineOffset: draggingSub ? 4 : undefined,
+              }}
             >
               {activeCue.text}
             </div>

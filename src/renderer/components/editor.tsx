@@ -6,7 +6,7 @@ import { Button, CenteredSpinner, Dialog, ProgressBar, cn } from './ui'
 import { EditorPanels } from './editor-panels'
 import { EditorPreviewOverlay, computePreviewVideoStyle } from './editor-preview-overlay'
 import { EditorShortcutsModal } from './editor-shortcuts-modal'
-import { hasActiveEditorEffects, type EditorEffectsPayload } from '@shared/editor-effects.js'
+import { DEFAULT_SUBTITLE_STYLE, hasActiveEditorEffects, type EditorEffectsPayload } from '@shared/editor-effects.js'
 import {
   canSave,
   cutAt,
@@ -969,6 +969,17 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
                   setEffects((prev) => ({
                     ...prev,
                     textOverlays: (prev.textOverlays ?? []).map((t) => (t.id === id ? { ...t, x, y } : t)),
+                  }))
+                }
+                onMoveSubtitle={(x, y) =>
+                  setEffects((prev) => ({
+                    ...prev,
+                    subtitleStyle: {
+                      ...DEFAULT_SUBTITLE_STYLE,
+                      ...(prev.subtitleStyle ?? {}),
+                      positionX: x,
+                      positionY: y,
+                    },
                   }))
                 }
               />
