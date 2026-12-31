@@ -78,6 +78,7 @@ export type EditorPanelTab = 'text' | 'subtitles' | 'color' | 'vfx' | 'audio'
 
 /** Mode sent to the local speech-to-text engine: whole sentences or one word per cue. */
 export type AutoSubtitleMode = 'sentence' | 'word'
+export type SttModelChoice = 'parakeet-en' | 'parakeet-multi' | 'whisper-multi'
 
 export interface EditorPanelsProps {
   effects: EditorEffectsPayload
@@ -94,7 +95,7 @@ export interface EditorPanelsProps {
   /** Click-to-seek from a subtitle cue row. */
   onSeek?: (sec: number) => void
   /** Runs local STT on the checked streams. May resolve after progress events finish. */
-  onAutoSubtitles?: (selectedStreams: number[], mode: AutoSubtitleMode) => void | Promise<void>
+  onAutoSubtitles?: (selectedStreams: number[], mode: AutoSubtitleMode, model?: SttModelChoice) => void | Promise<void>
   subtitleBusy?: boolean
   /** 0..100 live progress from `stt-progress`. Leave undefined for an indeterminate bar. */
   subtitleProgress?: number | null
@@ -882,7 +883,7 @@ function SubtitlesTab({
   playheadSec: number
   audioTracks: ClipAudioTrack[]
   onSeek?: (sec: number) => void
-  onAutoSubtitles?: (selectedStreams: number[], mode: AutoSubtitleMode) => void | Promise<void>
+  onAutoSubtitles?: (selectedStreams: number[], mode: AutoSubtitleMode, model?: SttModelChoice) => void | Promise<void>
   subtitleBusy?: boolean
   subtitleProgress?: number | null
   subtitleStatus?: string | null
@@ -894,11 +895,22 @@ function SubtitlesTab({
   /** null means "all tracks", so tracks arriving after mount start checked. */
   const [selectedStreams, setSelectedStreams] = useState<number[] | null>(null)
   const [autoMode, setAutoMode] = useState<AutoSubtitleMode>('sentence')
+  const [selectedModel, setSelectedModel] = useState<SttModelChoice>(() => {
+    try {
+      const saved = localStorage.getItem('rewind.sttModel')
+      if (saved === 'parakeet-en' || saved === 'parakeet-multi' || saved === 'whisper-multi') return saved
+    } catch {
+      /* ignore */
+    }
+    return 'parakeet-en'
+  })
   const [localBusy, setLocalBusy] = useState(false)
   const [autoError, setAutoError] = useState<string | null>(null)
   const [srtMessage, setSrtMessage] = useState<string | null>(null)
   const [srtError, setSrtError] = useState<string | null>(null)
-  const [sttInfo, setSttInfo] = useState<{ label: string; installed: boolean; downloadSizeMb: number } | null>(null)
+  const [sttModels, setSttModels] = useState<
+    Array<{ id: SttModelChoice; label: string; description: string; installed: boolean; downloadSizeMb: number }>
+  >([])
 
   const allStreams = useMemo(() => audioTracks.map((track) => track.stream), [audioTracks])
   const effectiveStreams = useMemo(() => {
@@ -919,12 +931,44 @@ function SubtitlesTab({
 
   useEffect(() => {
     let alive = true
-    const api = (window as unknown as { electronAPI?: { sttGetStatus?: () => Promise<{ success: boolean; data?: { label: string; installed: boolean; downloadSizeMb: number } }> } }).electronAPI
-    api?.sttGetStatus?.().then((res) => {
-      if (alive && res?.success && res.data) setSttInfo(res.data)
-    }).catch(() => {})
-    return () => { alive = false }
+    const api = (
+      window as unknown as {
+        electronAPI?: {
+          sttGetStatus?: () => Promise<{
+            success: boolean
+            data?: {
+              models?: Array<{
+                id: SttModelChoice
+                label: string
+                description: string
+                installed: boolean
+                downloadSizeMb: number
+              }>
+            }
+          }>
+        }
+      }
+    ).electronAPI
+    api?.sttGetStatus?.()
+      .then((res) => {
+        if (alive && res?.success && res.data?.models) setSttModels(res.data.models)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
   }, [busy])
+
+  const changeModel = (next: SttModelChoice) => {
+    setSelectedModel(next)
+    try {
+      localStorage.setItem('rewind.sttModel', next)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const activeModelInfo = sttModels.find((m) => m.id === selectedModel)
 
   const toggleStream = (stream: number) => {
     const current = effectiveStreams
@@ -936,7 +980,7 @@ function SubtitlesTab({
     setAutoError(null)
     setLocalBusy(true)
     try {
-      await onAutoSubtitles(effectiveStreams, autoMode)
+      await onAutoSubtitles(effectiveStreams, autoMode, selectedModel)
     } catch (e) {
       setAutoError(e instanceof Error ? e.message : 'Subtitle generation failed')
     } finally {
@@ -1027,21 +1071,41 @@ function SubtitlesTab({
   return (
     <>
       <PanelSection icon={<Captions aria-hidden="true" />} title="Auto-Generate Subtitles (Local STT)">
-        <div className="flex items-center justify-between gap-2 rounded-md border border-line/70 bg-canvas/40 px-2 py-1.5 text-[11px]">
-          <span className="flex min-w-0 items-center gap-1.5 truncate text-ink-muted">
-            <span
-              className={cn(
-                'h-1.5 w-1.5 shrink-0 rounded-full',
-                sttInfo?.installed ? 'bg-live' : 'bg-warn',
-              )}
-              aria-hidden="true"
-            />
-            <span className="truncate">{sttInfo?.label ?? 'NVIDIA Parakeet TDT 0.6B v3'}</span>
-          </span>
-          <span className="shrink-0 text-[10px] text-ink-faint">
-            {sttInfo?.installed ? 'Ready · 0 MB idle' : `~${sttInfo?.downloadSizeMb ?? 496} MB 1st run`}
-          </span>
-        </div>
+        <Field label="Speech Model">
+          <Select<SttModelChoice>
+            value={selectedModel}
+            onSelect={changeModel}
+            options={[
+              { value: 'parakeet-en', label: 'English-only (faster & more accurate)' },
+              { value: 'parakeet-multi', label: 'Multi-language · 25 EU (fast)' },
+              { value: 'whisper-multi', label: 'Multi-language · 99 langs (slower, widest)' },
+            ]}
+          />
+          <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-ink-faint">
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <span
+                className={cn(
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  activeModelInfo?.installed ? 'bg-live' : 'bg-warn',
+                )}
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                {activeModelInfo?.description ??
+                  (selectedModel === 'parakeet-en'
+                    ? 'Parakeet TDT 0.6B v2 — English-only'
+                    : selectedModel === 'parakeet-multi'
+                      ? 'Parakeet TDT 0.6B v3 — 25 EU languages'
+                      : 'Whisper Large v3 Turbo — 99 languages')}
+              </span>
+            </span>
+            <span className="shrink-0">
+              {activeModelInfo?.installed
+                ? 'Ready'
+                : `~${activeModelInfo?.downloadSizeMb ?? (selectedModel === 'whisper-multi' ? 556 : 466)} MB 1st run`}
+            </span>
+          </div>
+        </Field>
 
         <Field label="Audio Tracks">
           {audioTracks.length === 0 ? (

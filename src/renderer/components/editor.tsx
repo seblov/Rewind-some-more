@@ -784,12 +784,12 @@ export function EditorPage({ clipPath }: { clipPath: string }) {
   }, [items, selected, commit, nextId])
 
   const handleAutoSubtitles = useCallback(
-    async (streams: number[], mode: 'sentence' | 'word') => {
+    async (streams: number[], mode: 'sentence' | 'word', model?: 'parakeet-en' | 'parakeet-multi' | 'whisper-multi') => {
       setSttBusy(true)
       setSttProgress(5)
       setSttStatus('Extracting audio…')
       try {
-        const res = await api.editorAutoSubtitles({ clipPath, trackStreams: streams, mode })
+        const res = await api.editorAutoSubtitles({ clipPath, trackStreams: streams, mode, model })
         if (!res.success) throw new Error(res.error || 'Auto-subtitles failed')
         setEffects((prev) => ({ ...prev, subtitles: res.data.cues }))
         setSttStatus(`Generated ${res.data.cues.length} cues (${res.data.engine})`)

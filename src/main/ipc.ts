@@ -1636,19 +1636,24 @@ export function registerIpc(s: Services): void {
 
   handle(IPC.editorAutoSubtitles, async (req: unknown) => {
     if (!req || typeof req !== 'object') return fail('Invalid subtitle request')
-    const r = req as { clipPath?: unknown; trackStreams?: unknown; mode?: unknown }
+    const r = req as { clipPath?: unknown; trackStreams?: unknown; mode?: unknown; model?: unknown }
     const resolved = resolveVideo(r.clipPath, s, 'editor-auto-subtitles')
     if ('error' in resolved) return resolved
     const streams = Array.isArray(r.trackStreams)
       ? r.trackStreams.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
       : [0]
     const mode = r.mode === 'word' ? 'word' : 'sentence'
+    const model =
+      r.model === 'parakeet-en' || r.model === 'parakeet-multi' || r.model === 'whisper-multi'
+        ? r.model
+        : undefined
     const { generateSubtitlesLocal } = require('./stt.js') as typeof import('./stt.js')
     const win = s.getMainWindow()
     const result = await generateSubtitlesLocal({
       clipPath: resolved.path,
       trackStreams: streams.length ? streams : [0],
       mode,
+      model,
       onProgress: (percent, stage) => {
         for (const w of BrowserWindow.getAllWindows()) {
           if (!w.isDestroyed()) w.webContents.send('stt-progress', { percent, stage })
